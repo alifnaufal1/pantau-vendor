@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { MessageCircle, Pencil, Plus, Search, Trash2 } from 'lucide-react';
-import { normalizeWhatsAppUrl } from '../lib/formatters';
+import { normalizeText, normalizeWhatsAppUrl } from '../lib/formatters';
 import type {
   Category,
   ConfirmDialogState,
@@ -48,6 +48,9 @@ export function VendorsTableView({
 
   const enrichedVendors = useMemo(() => {
     return vendors.map((vendor) => {
+      const vendorName = normalizeText(vendor.name);
+      const vendorPic = normalizeText(vendor.pic);
+      const vendorDescription = normalizeText(vendor.description);
       const vendorQuotes = quotes.filter((q) => q.vendorId === vendor.id);
       const approvedProjects = Array.from(
         new Set(
@@ -66,6 +69,9 @@ export function VendorsTableView({
 
       return {
         vendor,
+        vendorName,
+        vendorPic,
+        vendorDescription,
         categoryName: categoryMap.get(vendor.categoryId) ?? 'Tanpa Kategori',
         approvedProjects,
         ongoingQuoteCount,
@@ -82,11 +88,11 @@ export function VendorsTableView({
         return false;
       }
       if (!q) return true;
-      const inName = item.vendor.name.toLowerCase().includes(q);
-      const inCat = item.categoryName.toLowerCase().includes(q);
-      const inPic = item.vendor.pic.toLowerCase().includes(q);
-      const inDesc = item.vendor.description.toLowerCase().includes(q);
-      const inProjects = item.approvedProjects.some((p) => p.toLowerCase().includes(q));
+      const inName = item.vendorName.toLowerCase().includes(q);
+      const inCat = normalizeText(item.categoryName).toLowerCase().includes(q);
+      const inPic = item.vendorPic.toLowerCase().includes(q);
+      const inDesc = item.vendorDescription.toLowerCase().includes(q);
+      const inProjects = item.approvedProjects.some((p) => normalizeText(p).toLowerCase().includes(q));
       return inName || inCat || inPic || inDesc || inProjects;
     });
   }, [enrichedVendors, selectedCategoryId, searchQuery]);
@@ -151,10 +157,10 @@ export function VendorsTableView({
                     return (
                       <tr key={item.vendor.id} className="transition-colors hover:bg-[#f7f8fa]/70">
                         <td className="px-4 py-3.5 align-top">
-                          <div className="font-bold text-[#0a172e]">{item.vendor.name}</div>
-                          {item.vendor.description && (
+                          <div className="font-bold text-[#0a172e]">{item.vendorName || 'Vendor Tanpa Nama'}</div>
+                          {item.vendorDescription && (
                             <p className="mt-1 max-w-xs text-xs leading-relaxed text-[#272422]/70">
-                              {item.vendor.description}
+                              {item.vendorDescription}
                             </p>
                           )}
                         </td>
@@ -164,7 +170,7 @@ export function VendorsTableView({
                         <td className="px-4 py-3.5 align-top">
                           <div className="space-y-1">
                             <div className="text-sm text-[#272422]">
-                              {item.vendor.pic || <span className="text-[#272422]/45">—</span>}
+                              {item.vendorPic || <span className="text-[#272422]/45">—</span>}
                             </div>
                             {waUrl && (
                               <a
@@ -256,10 +262,10 @@ export function VendorsTableView({
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="font-bold text-[#0a172e]">{item.vendor.name}</div>
+                      <div className="font-bold text-[#0a172e]">{item.vendorName || 'Vendor Tanpa Nama'}</div>
                       <div className="mt-0.5 text-xs text-[#272422]/65">
                         {item.categoryName}
-                        {item.vendor.pic ? ` · PIC: ${item.vendor.pic}` : ''}
+                        {item.vendorPic ? ` · PIC: ${item.vendorPic}` : ''}
                       </div>
                     </div>
                     {waUrl && (
@@ -275,9 +281,9 @@ export function VendorsTableView({
                     )}
                   </div>
 
-                  {item.vendor.description && (
+                  {item.vendorDescription && (
                     <p className="text-xs leading-relaxed text-[#272422]/75">
-                      {item.vendor.description}
+                      {item.vendorDescription}
                     </p>
                   )}
 

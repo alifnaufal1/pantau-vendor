@@ -83,7 +83,7 @@ async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT || 3000);
 
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '4.5mb' }));
 
   app.post('/api/gas', async (req, res) => {
     try {

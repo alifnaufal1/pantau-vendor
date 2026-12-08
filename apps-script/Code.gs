@@ -27,6 +27,9 @@ var SHEET_SCHEMAS = {
   ],
 };
 
+var DRIVE_UPLOAD_FOLDER_ID = '1_CmSC_P-2FJEynHw_XeS7YvUZxBnKXsN';
+var MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
+
 function setupSpreadsheet() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   if (!ss) {
@@ -35,6 +38,7 @@ function setupSpreadsheet() {
     );
   }
   ensureSheets_(ss);
+  DriveApp.getFolderById(DRIVE_UPLOAD_FOLDER_ID).getName();
   SpreadsheetApp.flush();
   return { ok: true, spreadsheetName: ss.getName() };
 }
@@ -133,7 +137,7 @@ function doPost(e) {
       var newProject = {
         id: generateId_('prj'),
         name: projName,
-        comparisonSheetUrl: String(payload.comparisonSheetUrl || '').trim(),
+        comparisonSheetUrl: resolveAttachmentUrl_(payload, 'comparisonSheetUrl'),
         createdAt: new Date().toISOString(),
         createdBy: effectiveUser.email,
       };
@@ -149,7 +153,7 @@ function doPost(e) {
       }
       updateById_(ss.getSheetByName('projects'), SHEET_SCHEMAS.projects, projId, {
         name: updatedName,
-        comparisonSheetUrl: String(payload.comparisonSheetUrl || '').trim(),
+        comparisonSheetUrl: resolveAttachmentUrl_(payload, 'comparisonSheetUrl'),
       });
       return jsonOut({ ok: true, data: { bootstrap: buildBootstrap_(ss, effectiveUser) } });
     }
@@ -268,7 +272,7 @@ function doPost(e) {
         amount: isNaN(quoteAmount) ? '' : quoteAmount,
         status: String(payload.status || 'submitted'),
         notes: String(payload.notes || '').trim(),
-        originalQuoteUrl: String(payload.originalQuoteUrl || '').trim(),
+        originalQuoteUrl: resolveAttachmentUrl_(payload, 'originalQuoteUrl'),
         approvedAt: '',
         approvedBy: '',
         archivedAt: '',
@@ -287,7 +291,7 @@ function doPost(e) {
         amount: isNaN(uAmount) ? '' : uAmount,
         status: String(payload.status || 'submitted'),
         notes: String(payload.notes || '').trim(),
-        originalQuoteUrl: String(payload.originalQuoteUrl || '').trim(),
+        originalQuoteUrl: resolveAttachmentUrl_(payload, 'originalQuoteUrl'),
       });
       return jsonOut({ ok: true, data: { bootstrap: buildBootstrap_(ss, effectiveUser) } });
     }
@@ -452,9 +456,34 @@ function findAuthorizedUser_(ss, email) {
 function buildBootstrap_(ss, userProfile) {
   return {
     userProfile: userProfile,
-    categories: readSheetObjects_(ss.getSheetByName('categories')),
-    projects: readSheetObjects_(ss.getSheetByName('projects')),
-    vendors: readSheetObjects_(ss.getSheetByName('vendors')),
+    categories: readSheetObjects_(ss.getSheetByName('categories')).map(function (c) {
+      return {
+        id: String(c.id || ''),
+        name: String(c.name || '').trim(),
+        createdAt: String(c.createdAt || ''),
+      };
+    }),
+    projects: readSheetObjects_(ss.getSheetByName('projects')).map(function (p) {
+      return {
+        id: String(p.id || ''),
+        name: String(p.name || '').trim(),
+        comparisonSheetUrl: String(p.comparisonSheetUrl || '').trim(),
+        createdAt: String(p.createdAt || ''),
+        createdBy: String(p.createdBy || ''),
+      };
+    }),
+    vendors: readSheetObjects_(ss.getSheetByName('vendors')).map(function (v) {
+      return {
+        id: String(v.id || ''),
+        name: String(v.name || '').trim(),
+        categoryId: String(v.categoryId || ''),
+        pic: String(v.pic || '').trim(),
+        description: String(v.description || '').trim(),
+        chatContact: String(v.chatContact || '').trim(),
+        createdAt: String(v.createdAt || ''),
+        createdBy: String(v.createdBy || ''),
+      };
+    }),
     quotes: readSheetObjects_(ss.getSheetByName('quotes')).map(function (q) {
       return {
         id: String(q.id || ''),
@@ -561,6 +590,54 @@ function deleteQuotesWhere_(sheet, predicate) {
       sheet.deleteRow(r + 1);
     }
   }
+}
+
+function resolveAttachmentUrl_(payload, urlField) {
+  if (!payload.attachment) {
+    return String(payload[urlField] || '').trim();
+  }
+
+  var attachment = payload.attachment;
+  var fileName = String(attachment.fileName || '').split(/[\\/]/).pop().trim();
+  var contentBase64 = String(attachment.contentBase64 || '').trim();
+  if (!fileName || !contentBase64 || contentBase64.length > 4 * Math.ceil(MAX_UPLOAD_BYTES / 3)) {
+    throw new Error('File tidak valid atau melebihi batas ukuran 3 MB.');
+  }
+
+  var extensionMatch = fileName.toLowerCase().match(/\.([a-z0-9]+)$/);
+  var extension = extensionMatch ? extensionMatch[1] : '';
+  var mimeTypes = {
+    pdf: 'application/pdf',
+    csv: 'text/csv',
+    xls: 'application/vnd.ms-excel',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    doc: 'application/msword',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+  };
+  if (!mimeTypes[extension]) {
+    throw new Error('Format file tidak didukung. Gunakan PDF, Office, CSV, JPG, atau PNG.');
+  }
+
+  var bytes;
+  try {
+    bytes = Utilities.base64Decode(contentBase64);
+  } catch (error) {
+    throw new Error('Isi file tidak dapat dibaca.');
+  }
+  if (bytes.length === 0) {
+    throw new Error('File kosong tidak dapat di-upload.');
+  }
+  if (bytes.length > MAX_UPLOAD_BYTES) {
+    throw new Error('Ukuran file maksimal 3 MB.');
+  }
+
+  var safeName = fileName.replace(/[\\/:*?"<>|]/g, '_').replace(/[\r\n]/g, '').slice(0, 180);
+  var blob = Utilities.newBlob(bytes, mimeTypes[extension], safeName);
+  var file = DriveApp.getFolderById(DRIVE_UPLOAD_FOLDER_ID).createFile(blob);
+  return file.getUrl();
 }
 
 function generateId_(prefix) {

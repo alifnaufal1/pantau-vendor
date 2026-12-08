@@ -65,7 +65,9 @@ export function ProjectQuotesView({
 }: ProjectQuotesViewProps) {
   const [filterOpen, setFilterOpen] = useState(false);
   const [projectSearch, setProjectSearch] = useState('');
+  const [filterProjectSearch, setFilterProjectSearch] = useState('');
   const [hiddenProjectIds, setHiddenProjectIds] = useState<Set<string>>(new Set());
+  const [expandedProjectIds, setExpandedProjectIds] = useState<Set<string>>(new Set());
 
   const isApprover = role === 'approver';
 
@@ -139,10 +141,10 @@ export function ProjectQuotesView({
   }, [projects, activeQuotes, selectedCategoryId, categoryMap]);
 
   const searchableFilterProjects = useMemo(() => {
-    const q = projectSearch.trim().toLowerCase();
+    const q = filterProjectSearch.trim().toLowerCase();
     if (!q) return projectSummaries;
     return projectSummaries.filter((item) => item.project.name.toLowerCase().includes(q));
-  }, [projectSummaries, projectSearch]);
+  }, [projectSummaries, filterProjectSearch]);
 
   const visibleProjects = useMemo(() => {
     return projectSummaries.filter((item) => {
@@ -151,6 +153,21 @@ export function ProjectQuotesView({
       return true;
     });
   }, [projectSummaries, hiddenProjectIds, selectedCategoryId]);
+
+  const searchedProjects = useMemo(() => {
+    const q = projectSearch.trim().toLowerCase();
+    if (!q) return visibleProjects;
+    return visibleProjects.filter((item) => item.project.name.toLowerCase().includes(q));
+  }, [visibleProjects, projectSearch]);
+
+  const toggleProjectExpanded = (projectId: string) => {
+    setExpandedProjectIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(projectId)) next.delete(projectId);
+      else next.add(projectId);
+      return next;
+    });
+  };
 
   const toggleProjectVisibility = (projectId: string) => {
     setHiddenProjectIds((prev) => {
@@ -196,7 +213,7 @@ export function ProjectQuotesView({
             )}
             <span>Pilih Proyek yang Ditampilkan</span>
             <span className="font-normal text-[#272422]/60 tabular-nums">
-              · {projects.length - hiddenProjectIds.size} dari {projects.length} proyek tampil
+              · {projects.filter((project) => !hiddenProjectIds.has(project.id)).length} dari {projects.length} proyek tampil
             </span>
           </div>
         </button>
@@ -208,8 +225,8 @@ export function ProjectQuotesView({
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#272422]/45" />
                 <input
                   type="text"
-                  value={projectSearch}
-                  onChange={(e) => setProjectSearch(e.target.value)}
+                  value={filterProjectSearch}
+                  onChange={(e) => setFilterProjectSearch(e.target.value)}
                   placeholder="Cari nama proyek..."
                   className="min-h-[40px] w-full rounded-lg border border-[#d6dae2] bg-white pl-9 pr-3 text-sm text-[#0a172e] placeholder:text-[#272422]/45 focus:border-[#033367] focus:outline-none"
                 />
@@ -220,14 +237,14 @@ export function ProjectQuotesView({
                   onClick={() => setHiddenProjectIds(new Set())}
                   className="min-h-[40px] rounded-lg border border-[#d6dae2] bg-white px-3.5 text-xs font-semibold text-[#0a172e] hover:bg-[#f7f8fa] whitespace-nowrap"
                 >
-                  Pilih Semua
+                  Tampilkan Semua
                 </button>
                 <button
                   type="button"
                   onClick={() => setHiddenProjectIds(new Set(projects.map((p) => p.id)))}
                   className="min-h-[40px] rounded-lg border border-[#d6dae2] bg-white px-3.5 text-xs font-semibold text-[#272422]/75 hover:bg-[#f7f8fa] whitespace-nowrap"
                 >
-                  Kosongkan
+                  Sembunyikan Semua
                 </button>
               </div>
             </div>
@@ -260,28 +277,81 @@ export function ProjectQuotesView({
 
       <p className="text-xs leading-relaxed text-[#272422]/70">
         {isApprover
-          ? 'Klik ACC pada vendor terpilih untuk menyetujui penawaran (penawar lain pada paket yang sama otomatis berstatus Gugur). Setelah paket final, klik Arsipkan untuk memindahkan ke tab History.'
-          : 'Daftar proyek aktif dikelompokkan berdasarkan kategori pekerjaan. Keputusan persetujuan (ACC) dan pengarsipan dilakukan oleh Approver.'}
+          ? 'Buka proyek untuk melihat penawaran. Approver dapat menyetujui vendor dengan ACC dan mengarsipkan paket yang sudah final.'
+          : 'Buka proyek untuk melihat penawaran. Persetujuan dan pengarsipan dilakukan oleh Approver.'}
       </p>
 
-      {visibleProjects.length === 0 ? (
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#272422]/45" />
+          <input
+            type="search"
+            value={projectSearch}
+            onChange={(event) => setProjectSearch(event.target.value)}
+            placeholder="Cari nama proyek..."
+            aria-label="Cari proyek"
+            className="min-h-[44px] w-full rounded-xl border border-[#d6dae2] bg-white pl-10 pr-4 text-sm text-[#0a172e] placeholder:text-[#272422]/45 focus:border-[#033367] focus:outline-none focus:ring-2 focus:ring-[#033367]/15"
+          />
+        </div>
+        <p className="shrink-0 text-xs text-[#272422]/65 tabular-nums">
+          {searchedProjects.length} dari {visibleProjects.length} proyek
+        </p>
+      </div>
+
+      {searchedProjects.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[#d6dae2] bg-white px-6 py-10 text-center text-sm text-[#272422]/65">
-          Tidak ada proyek atau penawaran yang cocok dengan filter saat ini.
+          <p>
+            {projectSearch.trim()
+              ? 'Tidak ada proyek yang cocok dengan pencarian.'
+              : 'Tidak ada proyek yang cocok dengan filter saat ini.'}
+          </p>
+          {projectSearch.trim() && (
+            <button
+              type="button"
+              onClick={() => setProjectSearch('')}
+              className="mt-2 font-semibold text-[#033367] hover:underline"
+            >
+              Hapus pencarian
+            </button>
+          )}
         </div>
       ) : (
-        <div className="space-y-8">
-          {visibleProjects.map(({ project, packages, totalPackages, approvedPackages }) => {
+        <div className="space-y-3">
+          {searchedProjects.map(({ project, packages, totalPackages, approvedPackages }) => {
             const safeSheetUrl = sanitizeExternalUrl(project.comparisonSheetUrl);
             const progressPercent =
               totalPackages > 0 ? Math.round((approvedPackages / totalPackages) * 100) : 0;
+            const isExpanded = expandedProjectIds.has(project.id);
 
             return (
-              <section key={project.id} className="space-y-3">
-                <div className="flex flex-col gap-3 border-b border-[#0a172e]/15 pb-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0 space-y-1">
+              <section
+                key={project.id}
+                className="overflow-hidden rounded-xl border border-[#e6e8ec] bg-white"
+              >
+                <div
+                  className={`flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${
+                    isExpanded ? 'border-b border-[#e6e8ec]' : ''
+                  }`}
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                      <h3 className="text-lg font-bold tracking-tight text-[#0a172e]">
-                        {project.name}
+                      <h3 className="min-w-0">
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          aria-label={`${isExpanded ? 'Tutup' : 'Buka'} proyek ${project.name}`}
+                          onClick={() => toggleProjectExpanded(project.id)}
+                          className="inline-flex min-w-0 items-center gap-2 text-left"
+                        >
+                          {isExpanded ? (
+                            <ChevronDown className="h-4 w-4 shrink-0 text-[#033367]" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4 shrink-0 text-[#033367]" />
+                          )}
+                          <span className="truncate text-lg font-bold tracking-tight text-[#0a172e]">
+                            {project.name}
+                          </span>
+                        </button>
                       </h3>
                       <span className="text-xs text-[#272422]/65 tabular-nums">
                         {totalPackages} paket · {approvedPackages} disetujui
@@ -302,22 +372,24 @@ export function ProjectQuotesView({
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-nowrap items-center gap-1.5 sm:gap-2">
                     {safeSheetUrl && (
                       <a
                         href={safeSheetUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#033367]/25 bg-white px-3 text-xs font-semibold text-[#033367] transition-colors hover:bg-[#033367]/5 whitespace-nowrap"
+                        aria-label="Buka sheet perbandingan"
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#033367]/25 bg-white px-2 text-xs font-semibold text-[#033367] transition-colors hover:bg-[#033367]/5 whitespace-nowrap sm:px-3"
                       >
-                        <span>Sheet Perbandingan</span>
+                        <span className="sm:hidden">Sheet</span>
+                        <span className="hidden sm:inline">Sheet Perbandingan</span>
                         <ExternalLink className="h-3.5 w-3.5" />
                       </a>
                     )}
                     <button
                       type="button"
                       onClick={() => onEditProject(project)}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#d6dae2] bg-white px-3 text-xs font-semibold text-[#272422] transition-colors hover:bg-[#f7f8fa] whitespace-nowrap"
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#d6dae2] bg-white px-2 text-xs font-semibold text-[#272422] transition-colors hover:bg-[#f7f8fa] whitespace-nowrap sm:px-3"
                     >
                       <Pencil className="h-3.5 w-3.5" />
                       <span>Edit Proyek</span>
@@ -325,7 +397,7 @@ export function ProjectQuotesView({
                     <button
                       type="button"
                       onClick={() => onAddQuoteForProject(project.id)}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#033367] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#0a172e] whitespace-nowrap"
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#033367] px-2 text-xs font-semibold text-white transition-colors hover:bg-[#0a172e] whitespace-nowrap sm:px-3"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>Penawaran</span>
@@ -333,15 +405,16 @@ export function ProjectQuotesView({
                   </div>
                 </div>
 
-                {packages.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-[#d6dae2] bg-white px-5 py-8 text-center">
-                    <p className="text-sm text-[#272422]/65">
-                      Belum ada penawaran masuk pada proyek ini.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    {packages.map((pkg) => (
+                {isExpanded && (
+                  <div className="space-y-4 p-3 sm:p-4">
+                    {packages.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-[#d6dae2] px-5 py-8 text-center">
+                        <p className="text-sm text-[#272422]/65">
+                          Belum ada penawaran masuk pada proyek ini.
+                        </p>
+                      </div>
+                    ) : (
+                      packages.map((pkg) => (
                       <div
                         key={`${project.id}-${pkg.categoryId}`}
                         className="overflow-hidden rounded-xl border border-[#e6e8ec] bg-white"
@@ -547,7 +620,8 @@ export function ProjectQuotesView({
                           })}
                         </div>
                       </div>
-                    ))}
+                      ))
+                    )}
                   </div>
                 )}
               </section>

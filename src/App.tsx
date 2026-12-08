@@ -34,6 +34,14 @@ type AuthGatePhase =
   | 'unregistered'
   | 'unconfigured';
 
+function assertAttachmentUploaded(file?: File, url?: string) {
+  if (file && !url) {
+    throw new Error(
+      'File belum tersimpan ke Drive. Pastikan Code.gs terbaru sudah dipasang, setupSpreadsheet sudah dijalankan untuk memberi izin Drive, lalu deploy versi baru Apps Script.',
+    );
+  }
+}
+
 export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [gatePhase, setGatePhase] = useState<AuthGatePhase>('initializing');
@@ -257,20 +265,28 @@ export default function App() {
     id?: string;
     name: string;
     comparisonSheetUrl: string;
+    attachment?: File;
   }) => {
     if (input.id) {
       const res = await procurementApi.updateProject({
         id: input.id,
         name: input.name,
         comparisonSheetUrl: input.comparisonSheetUrl,
+        attachment: input.attachment,
       });
+      assertAttachmentUploaded(
+        input.attachment,
+        res.bootstrap.projects.find((project) => project.id === input.id)?.comparisonSheetUrl,
+      );
       setData(res.bootstrap);
       pushToast(`Proyek "${input.name}" berhasil diperbarui.`);
     } else {
       const res = await procurementApi.addProject({
         name: input.name,
         comparisonSheetUrl: input.comparisonSheetUrl,
+        attachment: input.attachment,
       });
+      assertAttachmentUploaded(input.attachment, res.project.comparisonSheetUrl);
       setData(res.bootstrap);
       pushToast(`Proyek "${res.project.name}" berhasil ditambahkan.`);
     }
@@ -325,6 +341,7 @@ export default function App() {
     status: Parameters<typeof procurementApi.addQuote>[0]['status'];
     notes: string;
     originalQuoteUrl: string;
+    attachment?: File;
   }) => {
     if (input.id) {
       const res = await procurementApi.updateQuote({
@@ -333,7 +350,12 @@ export default function App() {
         status: input.status,
         notes: input.notes,
         originalQuoteUrl: input.originalQuoteUrl,
+        attachment: input.attachment,
       });
+      assertAttachmentUploaded(
+        input.attachment,
+        res.bootstrap.quotes.find((quote) => quote.id === input.id)?.originalQuoteUrl,
+      );
       setData(res.bootstrap);
       pushToast('Penawaran berhasil diperbarui.');
     } else {
@@ -344,7 +366,9 @@ export default function App() {
         status: input.status,
         notes: input.notes,
         originalQuoteUrl: input.originalQuoteUrl,
+        attachment: input.attachment,
       });
+      assertAttachmentUploaded(input.attachment, res.quote.originalQuoteUrl);
       setData(res.bootstrap);
       pushToast('Penawaran vendor berhasil ditambahkan.');
     }
@@ -394,43 +418,7 @@ export default function App() {
           >
             Pantau Vendor
           </a>
-
-          <nav className="hidden items-center gap-6 md:flex">
-            <button
-              type="button"
-              onClick={() => setActiveTab('projects')}
-              className={`border-b-2 py-5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'projects'
-                  ? 'border-[#033367] text-[#033367]'
-                  : 'border-transparent text-[#272422]/65 hover:text-[#0a172e]'
-              }`}
-            >
-              Per Proyek
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('vendors')}
-              className={`border-b-2 py-5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'vendors'
-                  ? 'border-[#033367] text-[#033367]'
-                  : 'border-transparent text-[#272422]/65 hover:text-[#0a172e]'
-              }`}
-            >
-              Semua Vendor
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('history')}
-              className={`border-b-2 py-5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 tabular-nums ${
-                activeTab === 'history'
-                  ? 'border-[#033367] text-[#033367]'
-                  : 'border-transparent text-[#272422]/65 hover:text-[#0a172e]'
-              }`}
-            >
-              History ({kpis.archivedProjectCount})
-            </button>
-          </nav>
-
+          
           <div className="flex items-center gap-2.5 shrink-0">
             <div className="hidden text-right sm:block">
               <div className="max-w-[160px] truncate text-xs font-bold text-[#0a172e]">

@@ -27,7 +27,12 @@ interface DrawersProps {
   vendors: Vendor[];
   onAddCategory: (name: string) => Promise<void>;
   onDeleteCategory: (id: string) => Promise<void>;
-  onSaveProject: (input: { id?: string; name: string; comparisonSheetUrl: string }) => Promise<void>;
+  onSaveProject: (input: {
+    id?: string;
+    name: string;
+    comparisonSheetUrl: string;
+    attachment?: File;
+  }) => Promise<void>;
   onSaveVendor: (input: {
     id?: string;
     name: string;
@@ -45,8 +50,119 @@ interface DrawersProps {
     status: QuoteStatus;
     notes: string;
     originalQuoteUrl: string;
+    attachment?: File;
   }) => Promise<void>;
   onRequestConfirm: (dialog: ConfirmDialogState) => void;
+}
+
+type AttachmentMode = 'link' | 'upload';
+
+const ATTACHMENT_ACCEPT = '.pdf,.csv,.xls,.xlsx,.doc,.docx,.jpg,.jpeg,.png';
+const MAX_ATTACHMENT_SIZE_BYTES = 3 * 1024 * 1024;
+const ALLOWED_ATTACHMENT_EXTENSIONS = new Set([
+  'pdf', 'csv', 'xls', 'xlsx', 'doc', 'docx', 'jpg', 'jpeg', 'png',
+]);
+
+function getAttachmentError(file: File): string | null {
+  const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
+  if (!ALLOWED_ATTACHMENT_EXTENSIONS.has(extension)) {
+    return 'Format file tidak didukung. Gunakan PDF, Office, CSV, JPG, atau PNG.';
+  }
+  if (file.size === 0) {
+    return 'File kosong tidak dapat di-upload.';
+  }
+  if (file.size > MAX_ATTACHMENT_SIZE_BYTES) {
+    return 'Ukuran file maksimal 3 MB.';
+  }
+  return null;
+}
+
+function AttachmentSourceField({
+  id,
+  label,
+  description,
+  linkValue,
+  onLinkChange,
+  mode,
+  onModeChange,
+  file,
+  onFileChange,
+  linkPlaceholder,
+}: {
+  id: string;
+  label: string;
+  description: string;
+  linkValue: string;
+  onLinkChange: (value: string) => void;
+  mode: AttachmentMode;
+  onModeChange: (mode: AttachmentMode) => void;
+  file: File | null;
+  onFileChange: (file: File | null) => void;
+  linkPlaceholder: string;
+}) {
+  return (
+    <div>
+      <div className="block text-sm font-semibold text-[#0a172e]">{label}</div>
+      <p className="mt-0.5 text-xs text-[#272422]/65">{description}</p>
+      <div
+        className="mt-2 inline-flex rounded-lg border border-[#d6dae2] bg-[#f7f8fa] p-1"
+        role="group"
+        aria-label="Pilih cara melampirkan file"
+      >
+        <button
+          type="button"
+          aria-pressed={mode === 'link'}
+          onClick={() => onModeChange('link')}
+          className={`min-h-[34px] rounded-md px-3 text-xs font-semibold transition-colors ${
+            mode === 'link' ? 'bg-[#033367] text-white shadow-sm' : 'text-[#272422]/75 hover:text-[#0a172e]'
+          }`}
+        >
+          Pakai tautan
+        </button>
+        <button
+          type="button"
+          aria-pressed={mode === 'upload'}
+          onClick={() => onModeChange('upload')}
+          className={`min-h-[34px] rounded-md px-3 text-xs font-semibold transition-colors ${
+            mode === 'upload' ? 'bg-[#033367] text-white shadow-sm' : 'text-[#272422]/75 hover:text-[#0a172e]'
+          }`}
+        >
+          Upload file
+        </button>
+      </div>
+      {mode === 'link' ? (
+        <input
+          id={`${id}-url`}
+          type="url"
+          value={linkValue}
+          onChange={(event) => onLinkChange(event.target.value)}
+          placeholder={linkPlaceholder}
+          className="mt-2 min-h-[44px] w-full rounded-lg border border-[#d6dae2] bg-white px-3.5 text-sm text-[#0a172e] placeholder:text-[#272422]/45 focus:border-[#033367] focus:outline-none focus:ring-2 focus:ring-[#033367]/15"
+        />
+      ) : (
+        <div className="mt-2">
+          <label
+            htmlFor={`${id}-file`}
+            className="flex min-h-[44px] cursor-pointer items-center justify-center rounded-lg border border-dashed border-[#d6dae2] bg-white px-3.5 text-sm font-semibold text-[#033367] transition-colors hover:border-[#033367]/60 hover:bg-[#f7f8fa]"
+          >
+            {file ? 'Ganti file' : 'Pilih file dari perangkat'}
+          </label>
+          <input
+            id={`${id}-file`}
+            type="file"
+            accept={ATTACHMENT_ACCEPT}
+            className="sr-only"
+            onChange={(event) => onFileChange(event.target.files?.[0] ?? null)}
+          />
+          <p className="mt-1.5 text-xs text-[#272422]/65">
+            {file
+              ? `${file.name} · ${(file.size / (1024 * 1024)).toFixed(2)} MB`
+              : 'PDF, Office, CSV, JPG, atau PNG · Maksimal 3 MB'}
+          </p>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function Drawers({
@@ -260,10 +376,17 @@ function ProjectDrawerForm({
   project?: Project;
   existingProjects: Project[];
   onClose: () => void;
-  onSaveProject: (input: { id?: string; name: string; comparisonSheetUrl: string }) => Promise<void>;
+  onSaveProject: (input: {
+    id?: string;
+    name: string;
+    comparisonSheetUrl: string;
+    attachment?: File;
+  }) => Promise<void>;
 }) {
   const [name, setName] = useState('');
   const [sheetUrl, setSheetUrl] = useState('');
+  const [attachmentMode, setAttachmentMode] = useState<AttachmentMode>('link');
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -271,6 +394,8 @@ function ProjectDrawerForm({
     if (open) {
       setName(project?.name ?? '');
       setSheetUrl(project?.comparisonSheetUrl ?? '');
+      setAttachmentMode('link');
+      setAttachmentFile(null);
       setError(null);
     }
   }, [open, project]);
@@ -291,15 +416,27 @@ function ProjectDrawerForm({
       return;
     }
 
-    const trimmedUrl = sheetUrl.trim();
     let finalUrl = '';
-    if (trimmedUrl) {
-      const sanitized = sanitizeExternalUrl(trimmedUrl);
-      if (!sanitized) {
-        setError('Tautan Google Sheets harus berupa URL valid (https://...).');
+    if (attachmentMode === 'link') {
+      const trimmedUrl = sheetUrl.trim();
+      if (trimmedUrl) {
+        const sanitized = sanitizeExternalUrl(trimmedUrl);
+        if (!sanitized) {
+          setError('Tautan Google Sheets harus berupa URL valid (https://...).');
+          return;
+        }
+        finalUrl = sanitized;
+      }
+    } else {
+      if (!attachmentFile) {
+        setError('Pilih file yang akan di-upload.');
         return;
       }
-      finalUrl = sanitized;
+      const attachmentError = getAttachmentError(attachmentFile);
+      if (attachmentError) {
+        setError(attachmentError);
+        return;
+      }
     }
 
     setSaving(true);
@@ -309,6 +446,7 @@ function ProjectDrawerForm({
         id: project?.id,
         name: trimmedName,
         comparisonSheetUrl: finalUrl,
+        attachment: attachmentMode === 'upload' ? attachmentFile ?? undefined : undefined,
       });
       onClose();
     } catch (err) {
@@ -323,7 +461,7 @@ function ProjectDrawerForm({
       open={open}
       onClose={onClose}
       title={project ? 'Edit Proyek Ekspansi' : 'Tambah Proyek Ekspansi'}
-      subtitle="Daftarkan cabang klinik baru beserta tautan lembar perbandingan penawaran."
+      subtitle="Daftarkan cabang klinik baru beserta tautan atau dokumen perbandingan penawaran."
     >
       <form onSubmit={handleSubmit} className="space-y-5">
         <div>
@@ -345,22 +483,18 @@ function ProjectDrawerForm({
           )}
         </div>
 
-        <div>
-          <label htmlFor="project-sheet-url" className="block text-sm font-semibold text-[#0a172e]">
-            Link Google Sheets Perbandingan Penawaran
-          </label>
-          <p className="mt-1 text-xs text-[#272422]/65">
-            Opsional. Tempel tautan Google Sheets agar tim dapat membukanya langsung dari kartu proyek.
-          </p>
-          <input
-            id="project-sheet-url"
-            type="url"
-            value={sheetUrl}
-            onChange={(e) => setSheetUrl(e.target.value)}
-            placeholder="https://docs.google.com/spreadsheets/d/..."
-            className="mt-2 min-h-[44px] w-full rounded-lg border border-[#d6dae2] bg-white px-3.5 text-sm text-[#0a172e] placeholder:text-[#272422]/45 focus:border-[#033367] focus:outline-none focus:ring-2 focus:ring-[#033367]/15"
-          />
-        </div>
+        <AttachmentSourceField
+          id="project-sheet"
+          label="File Perbandingan Penawaran"
+          description="Opsional. Tempel tautan Google Sheets atau upload dokumen ke folder Google Drive tim."
+          linkValue={sheetUrl}
+          onLinkChange={setSheetUrl}
+          mode={attachmentMode}
+          onModeChange={setAttachmentMode}
+          file={attachmentFile}
+          onFileChange={setAttachmentFile}
+          linkPlaceholder="https://docs.google.com/spreadsheets/d/..."
+        />
 
         {error && (
           <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
@@ -382,7 +516,9 @@ function ProjectDrawerForm({
             disabled={saving}
             className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-[#033367] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#0a172e] disabled:opacity-60"
           >
-            {saving ? 'Menyimpan...' : project ? 'Simpan Perubahan' : 'Simpan Proyek'}
+            {saving
+              ? attachmentMode === 'upload' ? 'Mengunggah & menyimpan...' : 'Menyimpan...'
+              : project ? 'Simpan Perubahan' : 'Simpan Proyek'}
           </button>
         </div>
       </form>
@@ -627,6 +763,7 @@ function QuoteDrawerForm({
     status: QuoteStatus;
     notes: string;
     originalQuoteUrl: string;
+    attachment?: File;
   }) => Promise<void>;
 }) {
   const [vendorId, setVendorId] = useState('');
@@ -634,6 +771,8 @@ function QuoteDrawerForm({
   const [amountInput, setAmountInput] = useState('');
   const [notes, setNotes] = useState('');
   const [originalQuoteUrl, setOriginalQuoteUrl] = useState('');
+  const [attachmentMode, setAttachmentMode] = useState<AttachmentMode>('link');
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
   const [status, setStatus] = useState<QuoteStatus>('submitted');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -651,6 +790,8 @@ function QuoteDrawerForm({
       setAmountInput(quote?.amount !== null && quote?.amount !== undefined ? String(quote.amount) : '');
       setNotes(quote?.notes ?? '');
       setOriginalQuoteUrl(quote?.originalQuoteUrl ?? '');
+      setAttachmentMode('link');
+      setAttachmentFile(null);
       setStatus(quote?.status === 'approved' || quote?.status === 'rejected' ? 'submitted' : quote?.status ?? 'submitted');
       setError(null);
     }
@@ -694,13 +835,25 @@ function QuoteDrawerForm({
     }
 
     let finalQuoteUrl = '';
-    if (originalQuoteUrl.trim()) {
-      const sanitized = sanitizeExternalUrl(originalQuoteUrl.trim());
-      if (!sanitized) {
-        setError('Link dokumen penawaran asli harus berupa URL valid (https://...).');
+    if (attachmentMode === 'link') {
+      if (originalQuoteUrl.trim()) {
+        const sanitized = sanitizeExternalUrl(originalQuoteUrl.trim());
+        if (!sanitized) {
+          setError('Link dokumen penawaran asli harus berupa URL valid (https://...).');
+          return;
+        }
+        finalQuoteUrl = sanitized;
+      }
+    } else {
+      if (!attachmentFile) {
+        setError('Pilih file yang akan di-upload.');
         return;
       }
-      finalQuoteUrl = sanitized;
+      const attachmentError = getAttachmentError(attachmentFile);
+      if (attachmentError) {
+        setError(attachmentError);
+        return;
+      }
     }
 
     setSaving(true);
@@ -714,6 +867,7 @@ function QuoteDrawerForm({
         status,
         notes: notes.trim(),
         originalQuoteUrl: finalQuoteUrl,
+        attachment: attachmentMode === 'upload' ? attachmentFile ?? undefined : undefined,
       });
       onClose();
     } catch (err) {
@@ -823,22 +977,18 @@ function QuoteDrawerForm({
           />
         </div>
 
-        <div>
-          <label htmlFor="quote-doc-url" className="block text-sm font-semibold text-[#0a172e]">
-            Link Penawaran Asli
-          </label>
-          <p className="mt-0.5 text-xs text-[#272422]/65">
-            Opsional. Tautan dokumen PDF/Google Drive agar Approver dapat meninjau rincian asli.
-          </p>
-          <input
-            id="quote-doc-url"
-            type="url"
-            value={originalQuoteUrl}
-            onChange={(e) => setOriginalQuoteUrl(e.target.value)}
-            placeholder="https://drive.google.com/..."
-            className="mt-1.5 min-h-[44px] w-full rounded-lg border border-[#d6dae2] bg-white px-3.5 text-sm text-[#0a172e] placeholder:text-[#272422]/45 focus:border-[#033367] focus:outline-none focus:ring-2 focus:ring-[#033367]/15"
-          />
-        </div>
+        <AttachmentSourceField
+          id="quote-doc"
+          label="Dokumen Penawaran Asli"
+          description="Opsional. Tempel tautan atau upload dokumen ke folder Google Drive tim agar Approver dapat meninjaunya."
+          linkValue={originalQuoteUrl}
+          onLinkChange={setOriginalQuoteUrl}
+          mode={attachmentMode}
+          onModeChange={setAttachmentMode}
+          file={attachmentFile}
+          onFileChange={setAttachmentFile}
+          linkPlaceholder="https://drive.google.com/..."
+        />
 
         {error && (
           <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
@@ -860,7 +1010,9 @@ function QuoteDrawerForm({
             disabled={saving}
             className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-[#033367] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#0a172e] disabled:opacity-60"
           >
-            {saving ? 'Menyimpan...' : quote ? 'Simpan Perubahan' : 'Simpan Penawaran'}
+            {saving
+              ? attachmentMode === 'upload' ? 'Mengunggah & menyimpan...' : 'Menyimpan...'
+              : quote ? 'Simpan Perubahan' : 'Simpan Penawaran'}
           </button>
         </div>
       </form>

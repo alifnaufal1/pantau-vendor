@@ -1,3 +1,7 @@
+export function normalizeText(raw: unknown): string {
+  return raw === null || raw === undefined ? '' : String(raw).trim();
+}
+
 export function parseRupiahInput(raw: string): number | null {
   const cleaned = raw.trim().toLowerCase();
   if (!cleaned) return null;
@@ -57,8 +61,8 @@ export function formatRupiahCompact(amount: number | null | undefined): string {
   return `Rp ${new Intl.NumberFormat('id-ID').format(Math.round(amount))}`;
 }
 
-export function sanitizeExternalUrl(raw: string | null | undefined): string | null {
-  const trimmed = (raw ?? '').trim();
+export function sanitizeExternalUrl(raw: unknown): string | null {
+  const trimmed = normalizeText(raw);
   if (!trimmed) return null;
   try {
     const parsed = new URL(trimmed.startsWith('http://') || trimmed.startsWith('https://') ? trimmed : `https://${trimmed}`);
@@ -71,8 +75,8 @@ export function sanitizeExternalUrl(raw: string | null | undefined): string | nu
   }
 }
 
-export function normalizeWhatsAppUrl(raw: string | null | undefined): string | null {
-  const trimmed = (raw ?? '').trim();
+export function normalizeWhatsAppUrl(raw: unknown): string | null {
+  const trimmed = normalizeText(raw);
   if (!trimmed) return null;
 
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {

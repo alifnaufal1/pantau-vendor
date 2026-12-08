@@ -20,6 +20,24 @@ interface GasEnvelope<T> {
   data?: T;
 }
 
+interface FileAttachmentPayload {
+  fileName: string;
+  contentBase64: string;
+}
+
+async function encodeFileAttachment(file: File): Promise<FileAttachmentPayload> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+  }
+  return {
+    fileName: file.name,
+    contentBase64: btoa(binary),
+  };
+}
+
 async function callGas<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
   const token = await getFreshIdToken();
   if (!token) {
@@ -57,11 +75,26 @@ export const procurementApi = {
   deleteCategory: (id: string) =>
     callGas<{ bootstrap: BootstrapData }>('deleteCategory', { id }),
 
-  addProject: (input: { name: string; comparisonSheetUrl: string }) =>
-    callGas<{ project: Project; bootstrap: BootstrapData }>('addProject', input),
+  addProject: async (input: { name: string; comparisonSheetUrl: string; attachment?: File }) => {
+    const { attachment, ...payload } = input;
+    return callGas<{ project: Project; bootstrap: BootstrapData }>('addProject', {
+      ...payload,
+      ...(attachment ? { attachment: await encodeFileAttachment(attachment) } : {}),
+    });
+  },
 
-  updateProject: (input: { id: string; name: string; comparisonSheetUrl: string }) =>
-    callGas<{ bootstrap: BootstrapData }>('updateProject', input),
+  updateProject: async (input: {
+    id: string;
+    name: string;
+    comparisonSheetUrl: string;
+    attachment?: File;
+  }) => {
+    const { attachment, ...payload } = input;
+    return callGas<{ bootstrap: BootstrapData }>('updateProject', {
+      ...payload,
+      ...(attachment ? { attachment: await encodeFileAttachment(attachment) } : {}),
+    });
+  },
 
   addVendor: (input: {
     name: string;
@@ -85,7 +118,7 @@ export const procurementApi = {
   deleteVendor: (id: string) =>
     callGas<{ bootstrap: BootstrapData }>('deleteVendor', { id }),
 
-  addQuote: (input: {
+  addQuote: async (input: {
     vendorId: string;
     projectId: string;
     categoryId?: string;
@@ -93,15 +126,29 @@ export const procurementApi = {
     status: QuoteStatus;
     notes: string;
     originalQuoteUrl: string;
-  }) => callGas<{ quote: Quote; bootstrap: BootstrapData }>('addQuote', input),
+    attachment?: File;
+  }) => {
+    const { attachment, ...payload } = input;
+    return callGas<{ quote: Quote; bootstrap: BootstrapData }>('addQuote', {
+      ...payload,
+      ...(attachment ? { attachment: await encodeFileAttachment(attachment) } : {}),
+    });
+  },
 
-  updateQuote: (input: {
+  updateQuote: async (input: {
     id: string;
     amount: number | null;
     status: QuoteStatus;
     notes: string;
     originalQuoteUrl: string;
-  }) => callGas<{ bootstrap: BootstrapData }>('updateQuote', input),
+    attachment?: File;
+  }) => {
+    const { attachment, ...payload } = input;
+    return callGas<{ bootstrap: BootstrapData }>('updateQuote', {
+      ...payload,
+      ...(attachment ? { attachment: await encodeFileAttachment(attachment) } : {}),
+    });
+  },
 
   deleteQuote: (id: string) =>
     callGas<{ bootstrap: BootstrapData }>('deleteQuote', { id }),

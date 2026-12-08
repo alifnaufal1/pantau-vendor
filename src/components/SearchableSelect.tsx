@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Plus, Search } from 'lucide-react';
+import { normalizeText } from '../lib/formatters';
 
 export interface SelectOption {
   value: string;
@@ -65,8 +66,8 @@ export function SearchableSelect({
     if (!q) return options;
     return options.filter(
       (opt) =>
-        opt.label.toLowerCase().includes(q) ||
-        (opt.sublabel && opt.sublabel.toLowerCase().includes(q)),
+        normalizeText(opt.label).toLowerCase().includes(q) ||
+        (normalizeText(opt.sublabel).toLowerCase().includes(q)),
     );
   }, [options, query]);
 
@@ -74,7 +75,7 @@ export function SearchableSelect({
   const hasExactMatch = useMemo(
     () =>
       trimmedQuery.length > 0 &&
-      options.some((opt) => opt.label.toLowerCase() === trimmedQuery.toLowerCase()),
+      options.some((opt) => normalizeText(opt.label).toLowerCase() === trimmedQuery.toLowerCase()),
     [options, trimmedQuery],
   );
 

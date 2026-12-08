@@ -39,7 +39,7 @@ export function SlideOverDrawer({
     <AnimatePresence>
       {open && (
         <div
-          className="fixed inset-0 z-50 flex justify-end"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6"
           role="dialog"
           aria-modal="true"
           aria-labelledby="drawer-title"
@@ -54,11 +54,11 @@ export function SlideOverDrawer({
           />
 
           <motion.aside
-            initial={{ x: '100%' }}
-            animate={{ x: 0 }}
-            exit={{ x: '100%' }}
-            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 flex h-full w-full flex-col bg-white shadow-2xl sm:max-w-[500px] border-l border-[#e6e8ec]"
+            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 12 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            className="relative z-10 flex max-h-[calc(100vh-24px)] w-full flex-col overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white shadow-2xl sm:max-h-[calc(100vh-48px)] sm:max-w-[560px]"
           >
             <div className="flex items-start justify-between gap-4 border-b border-[#e6e8ec] px-5 py-4 sm:px-6 sm:py-5">
               <div className="min-w-0">
