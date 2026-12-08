@@ -1,6 +1,7 @@
 import { getFreshIdToken } from './firebase';
 import type { BootstrapData, Category, Project, Quote, QuoteStatus, Vendor } from '../types/procurement';
 
+
 export class ApiError extends Error {
   code: string;
   status: number;
