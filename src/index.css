@@ -7,6 +7,9 @@
   --color-orange: #ef8423;
   --color-cream: #fde7c2;
   --color-charcoal: #272422;
+  --ok-bg: #d9f0e3;
+  --ok-fg: #145c39;
+  --ok-row: #eaf6ef;
 }
 
 @layer base {

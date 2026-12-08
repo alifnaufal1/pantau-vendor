@@ -428,7 +428,7 @@ export function ProjectQuotesView({
                               · {pkg.quotes.length} vendor
                             </span>
                             {pkg.approvedQuote && (
-                              <span className="text-xs font-semibold text-emerald-700">
+                              <span className="text-xs font-semibold text-[#145c39]">
                                 · Terpilih: {vendorMap.get(pkg.approvedQuote.vendorId)?.name ?? 'Vendor'}
                               </span>
                             )}
@@ -489,7 +489,7 @@ export function ProjectQuotesView({
                               <div
                                 key={quote.id}
                                 className={`flex flex-col gap-3 px-4 py-3.5 transition-colors sm:flex-row sm:items-center sm:justify-between ${
-                                  isApproved ? 'bg-emerald-50/35' : isRejected ? 'bg-[#f7f8fa]/50 opacity-75' : 'hover:bg-[#f7f8fa]/70'
+                                  isApproved ? 'bg-[#eaf6ef]' : isRejected ? 'bg-[#f7f8fa]/50 opacity-75' : 'hover:bg-[#f7f8fa]/70'
                                 }`}
                               >
                                 <div className="min-w-0 flex-1 space-y-1.5">
@@ -580,7 +580,7 @@ export function ProjectQuotesView({
                                             onConfirm: () => onApproveQuote(quote.id),
                                           })
                                         }
-                                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#ef8423] px-3 text-xs font-bold text-[#0a172e] transition-colors hover:bg-[#e07616] whitespace-nowrap"
+                                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#145c39]/20 bg-[#d9f0e3] px-3 text-xs font-bold text-[#145c39] transition-colors hover:bg-[#c5e8d4] whitespace-nowrap"
                                       >
                                         <Check className="h-3.5 w-3.5" />
                                         <span>ACC</span>
@@ -636,7 +636,7 @@ export function ProjectQuotesView({
 function QuoteStatusLabel({ status }: { status: Quote['status'] }) {
   if (status === 'approved') {
     return (
-      <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800 whitespace-nowrap">
+      <span className="rounded-md bg-[#d9f0e3] px-2 py-0.5 text-[11px] font-bold text-[#145c39] whitespace-nowrap">
         ACC
       </span>
     );

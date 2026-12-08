@@ -282,7 +282,7 @@ export function HistoryArchiveView({
                             {pkg.categoryName}
                           </h4>
                           {pkg.approvedQuote && (
-                            <span className="text-xs font-semibold text-emerald-700">
+                            <span className="text-xs font-semibold text-[#145c39]">
                               · Terpilih: {vendorMap.get(pkg.approvedQuote.vendorId)?.name ?? 'Vendor'}
                             </span>
                           )}
@@ -324,7 +324,7 @@ export function HistoryArchiveView({
                             <div
                               key={quote.id}
                               className={`flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${
-                                isApproved ? 'bg-emerald-50/30' : 'opacity-75'
+                                isApproved ? 'bg-[#eaf6ef]' : 'opacity-75'
                               }`}
                             >
                               <div className="min-w-0 space-y-1">
@@ -339,7 +339,7 @@ export function HistoryArchiveView({
                                     {vendor?.name ?? 'Vendor tidak ditemukan'}
                                   </span>
                                   {isApproved ? (
-                                    <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800 whitespace-nowrap">
+                                    <span className="rounded-md bg-[#d9f0e3] px-2 py-0.5 text-[11px] font-bold text-[#145c39] whitespace-nowrap">
                                       ACC
                                     </span>
                                   ) : (
