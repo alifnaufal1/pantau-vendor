@@ -46,12 +46,20 @@ export function VendorsTableView({
     return map;
   }, [projects]);
 
+  const archivedProjectIds = useMemo(
+    () => new Set(projects.filter((project) => Boolean(project.archivedAt)).map((project) => project.id)),
+    [projects],
+  );
+
   const enrichedVendors = useMemo(() => {
     return vendors.map((vendor) => {
       const vendorName = normalizeText(vendor.name);
       const vendorPic = normalizeText(vendor.pic);
       const vendorDescription = normalizeText(vendor.description);
       const vendorQuotes = quotes.filter((q) => q.vendorId === vendor.id);
+      const activeVendorQuotes = vendorQuotes.filter(
+        (q) => !q.archivedAt && !archivedProjectIds.has(q.projectId),
+      );
       const approvedProjects = Array.from(
         new Set(
           vendorQuotes
@@ -60,11 +68,11 @@ export function VendorsTableView({
             .filter((name): name is string => Boolean(name)),
         ),
       );
-      const ongoingQuoteCount = vendorQuotes.filter(
-        (q) => !q.archivedAt && q.status !== 'approved' && q.status !== 'rejected',
+      const ongoingQuoteCount = activeVendorQuotes.filter(
+        (q) => q.status !== 'approved' && q.status !== 'rejected',
       ).length;
       const archivedUnchosenCount = vendorQuotes.filter(
-        (q) => Boolean(q.archivedAt) && q.status !== 'approved',
+        (q) => (Boolean(q.archivedAt) || archivedProjectIds.has(q.projectId)) && q.status !== 'approved',
       ).length;
 
       return {
@@ -76,10 +84,10 @@ export function VendorsTableView({
         approvedProjects,
         ongoingQuoteCount,
         archivedUnchosenCount,
-        activeQuoteTotal: vendorQuotes.filter((q) => !q.archivedAt).length,
+        activeQuoteTotal: activeVendorQuotes.length,
       };
     });
-  }, [vendors, quotes, categoryMap, projectMap]);
+  }, [vendors, quotes, categoryMap, projectMap, archivedProjectIds]);
 
   const filteredVendors = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

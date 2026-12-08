@@ -7,7 +7,7 @@
 var SHEET_SCHEMAS = {
   users: ['email', 'name', 'role', 'active'],
   categories: ['id', 'name', 'createdAt'],
-  projects: ['id', 'name', 'comparisonSheetUrl', 'createdAt', 'createdBy'],
+  projects: ['id', 'name', 'comparisonSheetUrl', 'createdAt', 'createdBy', 'archivedAt', 'archivedBy'],
   vendors: ['id', 'name', 'categoryId', 'pic', 'description', 'chatContact', 'createdAt', 'createdBy'],
   quotes: [
     'id',
@@ -140,6 +140,8 @@ function doPost(e) {
         comparisonSheetUrl: resolveAttachmentUrl_(payload, 'comparisonSheetUrl'),
         createdAt: new Date().toISOString(),
         createdBy: effectiveUser.email,
+        archivedAt: '',
+        archivedBy: '',
       };
       appendObject_(ss.getSheetByName('projects'), SHEET_SCHEMAS.projects, newProject);
       return jsonOut({ ok: true, data: { project: newProject, bootstrap: buildBootstrap_(ss, effectiveUser) } });
@@ -154,6 +156,32 @@ function doPost(e) {
       updateById_(ss.getSheetByName('projects'), SHEET_SCHEMAS.projects, projId, {
         name: updatedName,
         comparisonSheetUrl: resolveAttachmentUrl_(payload, 'comparisonSheetUrl'),
+      });
+      return jsonOut({ ok: true, data: { bootstrap: buildBootstrap_(ss, effectiveUser) } });
+    }
+
+    if (action === 'archiveProject' || action === 'unarchiveProject') {
+      if (effectiveUser.role !== 'requester') {
+        return jsonOut({
+          ok: false,
+          code: 'FORBIDDEN',
+          message: 'Hanya pengguna dengan peran Requester yang dapat mengarsipkan atau mengembalikan proyek.',
+        });
+      }
+
+      var projectIdToArchive = String(payload.projectId || '').trim();
+      var projectSheet = ss.getSheetByName('projects');
+      var projectToArchive = readSheetObjects_(projectSheet).filter(function (project) {
+        return String(project.id) === projectIdToArchive;
+      })[0];
+      if (!projectIdToArchive || !projectToArchive) {
+        return jsonOut({ ok: false, code: 'PROJECT_NOT_FOUND', message: 'Proyek tidak ditemukan.' });
+      }
+
+      var isArchiveAction = action === 'archiveProject';
+      updateById_(projectSheet, SHEET_SCHEMAS.projects, projectIdToArchive, {
+        archivedAt: isArchiveAction ? new Date().toISOString() : '',
+        archivedBy: isArchiveAction ? effectiveUser.email : '',
       });
       return jsonOut({ ok: true, data: { bootstrap: buildBootstrap_(ss, effectiveUser) } });
     }
@@ -418,6 +446,18 @@ function ensureSheets_(ss) {
       sheet.appendRow(headers);
       sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
       sheet.setFrozenRows(1);
+    } else if (sheetName === 'projects') {
+      var existingHeaders = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(function (header) {
+        return String(header).trim();
+      });
+      var missingHeaders = headers.filter(function (header) {
+        return existingHeaders.indexOf(header) === -1;
+      });
+      if (missingHeaders.length > 0) {
+        var firstNewColumn = sheet.getLastColumn() + 1;
+        sheet.getRange(1, firstNewColumn, 1, missingHeaders.length).setValues([missingHeaders]);
+        sheet.getRange(1, firstNewColumn, 1, missingHeaders.length).setFontWeight('bold');
+      }
     }
   });
 
@@ -470,6 +510,8 @@ function buildBootstrap_(ss, userProfile) {
         comparisonSheetUrl: String(p.comparisonSheetUrl || '').trim(),
         createdAt: String(p.createdAt || ''),
         createdBy: String(p.createdBy || ''),
+        archivedAt: p.archivedAt ? String(p.archivedAt) : null,
+        archivedBy: p.archivedBy ? String(p.archivedBy) : null,
       };
     }),
     vendors: readSheetObjects_(ss.getSheetByName('vendors')).map(function (v) {

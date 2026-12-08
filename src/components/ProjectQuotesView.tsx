@@ -43,6 +43,7 @@ interface ProjectQuotesViewProps {
   onApproveQuote: (quoteId: string) => Promise<void>;
   onCancelApproval: (projectId: string, categoryId: string) => Promise<void>;
   onArchivePackage: (projectId: string, categoryId: string) => Promise<void>;
+  onArchiveProject: (projectId: string) => Promise<void>;
   onRequestConfirm: (dialog: ConfirmDialogState) => void;
 }
 
@@ -61,6 +62,7 @@ export function ProjectQuotesView({
   onApproveQuote,
   onCancelApproval,
   onArchivePackage,
+  onArchiveProject,
   onRequestConfirm,
 }: ProjectQuotesViewProps) {
   const [filterOpen, setFilterOpen] = useState(false);
@@ -388,20 +390,44 @@ export function ProjectQuotesView({
                     )}
                     <button
                       type="button"
+                      aria-label={`Edit proyek ${project.name}`}
+                      title="Edit proyek"
                       onClick={() => onEditProject(project)}
                       className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#d6dae2] bg-white px-2 text-xs font-semibold text-[#272422] transition-colors hover:bg-[#f7f8fa] whitespace-nowrap sm:px-3"
                     >
                       <Pencil className="h-3.5 w-3.5" />
-                      <span>Edit Proyek</span>
+                      <span className="hidden sm:inline">Edit Proyek</span>
                     </button>
                     <button
                       type="button"
+                      aria-label={`Tambah penawaran untuk ${project.name}`}
                       onClick={() => onAddQuoteForProject(project.id)}
                       className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#033367] px-2 text-xs font-semibold text-white transition-colors hover:bg-[#0a172e] whitespace-nowrap sm:px-3"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>Penawaran</span>
                     </button>
+                    {!isApprover && (
+                      <button
+                        type="button"
+                        aria-label={`Arsipkan proyek ${project.name}`}
+                        title="Arsipkan proyek"
+                        onClick={() =>
+                          onRequestConfirm({
+                            title: 'Arsipkan Proyek?',
+                            description: `Proyek "${project.name}" beserta penawarannya akan dipindahkan ke History. Data tidak dihapus.`,
+                            confirmLabel: 'Arsipkan Proyek',
+                            tone: 'accent',
+                            onConfirm: () => onArchiveProject(project.id),
+                          })
+                        }
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#d6dae2] bg-white px-2 text-xs font-semibold text-[#272422] transition-colors hover:bg-[#f7f8fa] whitespace-nowrap sm:px-3"
+                      >
+                        <Archive className="h-3.5 w-3.5" />
+                        <span className="sm:hidden">Arsip</span>
+                        <span className="hidden sm:inline">Arsipkan</span>
+                      </button>
+                    )}
                   </div>
                 </div>
 

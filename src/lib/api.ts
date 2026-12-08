@@ -164,4 +164,10 @@ export const procurementApi = {
 
   unarchivePackage: (projectId: string, categoryId: string) =>
     callGas<{ bootstrap: BootstrapData }>('unarchivePackage', { projectId, categoryId }),
+
+  archiveProject: (projectId: string) =>
+    callGas<{ bootstrap: BootstrapData }>('archiveProject', { projectId }),
+
+  unarchiveProject: (projectId: string) =>
+    callGas<{ bootstrap: BootstrapData }>('unarchiveProject', { projectId }),
 };

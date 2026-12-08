@@ -30,6 +30,8 @@ const ALLOWED_ACTIONS = new Set([
   'cancelApproval',
   'archivePackage',
   'unarchivePackage',
+  'archiveProject',
+  'unarchiveProject',
 ]);
 
 function getFirebaseProjectId(): string {

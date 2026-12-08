@@ -29,6 +29,7 @@ interface HistoryArchiveViewProps {
   quotes: Quote[];
   selectedCategoryId: string;
   onUnarchivePackage: (projectId: string, categoryId: string) => Promise<void>;
+  onUnarchiveProject: (projectId: string) => Promise<void>;
   onRequestConfirm: (dialog: ConfirmDialogState) => void;
 }
 
@@ -40,6 +41,7 @@ export function HistoryArchiveView({
   quotes,
   selectedCategoryId,
   onUnarchivePackage,
+  onUnarchiveProject,
   onRequestConfirm,
 }: HistoryArchiveViewProps) {
   const [filterOpen, setFilterOpen] = useState(false);
@@ -60,13 +62,15 @@ export function HistoryArchiveView({
     return map;
   }, [vendors]);
 
-  const archivedQuotes = useMemo(() => quotes.filter((q) => Boolean(q.archivedAt)), [quotes]);
-
   const archivedProjects = useMemo(() => {
     return projects
       .map((project) => {
-        const projQuotes = archivedQuotes.filter((q) => q.projectId === project.id);
-        if (projQuotes.length === 0) return null;
+        const isProjectArchived = Boolean(project.archivedAt);
+        const projQuotes = quotes.filter(
+          (quote) =>
+            quote.projectId === project.id && (isProjectArchived || Boolean(quote.archivedAt)),
+        );
+        if (!isProjectArchived && projQuotes.length === 0) return null;
 
         const packageMap = new Map<string, Quote[]>();
         projQuotes.forEach((q) => {
@@ -108,6 +112,7 @@ export function HistoryArchiveView({
 
         return {
           project,
+          isProjectArchived,
           packages,
           totalPackageCount,
           selectedVendorCount,
@@ -115,7 +120,7 @@ export function HistoryArchiveView({
         };
       })
       .filter((item): item is NonNullable<typeof item> => item !== null);
-  }, [projects, archivedQuotes, selectedCategoryId, categoryMap]);
+  }, [projects, quotes, selectedCategoryId, categoryMap]);
 
   const searchableArchived = useMemo(() => {
     const q = projectSearch.trim().toLowerCase();
@@ -145,7 +150,7 @@ export function HistoryArchiveView({
       <div className="rounded-2xl border border-dashed border-[#d6dae2] bg-white px-6 py-14 text-center">
         <h3 className="text-base font-bold text-[#0a172e]">Belum Ada Riwayat Arsip</h3>
         <p className="mx-auto mt-1.5 max-w-md text-sm text-[#272422]/70">
-          Paket kategori proyek yang telah disetujui dan diarsipkan oleh Approver akan tersimpan rapi di halaman ini sebagai dokumentasi historis.
+          Proyek yang diarsipkan Requester dan paket yang diarsipkan Approver akan tersimpan di sini sebagai dokumentasi historis.
         </p>
       </div>
     );
@@ -167,7 +172,7 @@ export function HistoryArchiveView({
             )}
             <span>Pilih Proyek Arsip yang Ditampilkan</span>
             <span className="font-normal text-[#272422]/60 tabular-nums">
-              · {archivedProjects.length - hiddenProjectIds.size} dari {archivedProjects.length} proyek tampil
+              · {archivedProjects.filter((item) => !hiddenProjectIds.has(item.project.id)).length} dari {archivedProjects.length} proyek tampil
             </span>
           </div>
         </button>
@@ -230,7 +235,7 @@ export function HistoryArchiveView({
       </div>
 
       <p className="text-xs leading-relaxed text-[#272422]/70">
-        Rekap paket pekerjaan yang sudah diarsipkan, dikelompokkan per proyek sehingga riwayat vendor terpilih dan pembandingnya tetap terdokumentasi.
+        Proyek yang diarsipkan dapat dikembalikan ke daftar aktif. Arsip paket pekerjaan oleh Approver tetap ditampilkan bersama riwayat vendor dan dokumen pembanding.
       </p>
 
       {visibleArchived.length === 0 ? (
@@ -250,24 +255,51 @@ export function HistoryArchiveView({
                       {item.project.name}
                     </h3>
                     <span className="text-xs text-[#272422]/65 tabular-nums">
-                      {item.totalPackageCount} paket diarsipkan · {item.selectedVendorCount} vendor terpilih ·{' '}
+                      {item.isProjectArchived
+                        ? 'Proyek diarsipkan'
+                        : `${item.totalPackageCount} paket diarsipkan`} · {item.selectedVendorCount} vendor terpilih ·{' '}
                       <strong className="font-semibold text-[#0a172e]">
                         {formatRupiahCompact(item.totalApprovedValue)}
                       </strong>
                     </span>
+                    {item.project.archivedAt && (
+                      <span className="text-xs text-[#272422]/60 tabular-nums">
+                        · Diarsipkan {formatShortDateId(item.project.archivedAt)}
+                      </span>
+                    )}
                   </div>
 
-                  {safeSheetUrl && (
-                    <a
-                      href={safeSheetUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex min-h-[38px] self-start items-center gap-1.5 rounded-lg border border-[#033367]/25 bg-white px-3 text-xs font-semibold text-[#033367] transition-colors hover:bg-[#033367]/5 whitespace-nowrap"
-                    >
-                      <span>Sheet Perbandingan</span>
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {safeSheetUrl && (
+                      <a
+                        href={safeSheetUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[38px] self-start items-center gap-1.5 rounded-lg border border-[#033367]/25 bg-white px-3 text-xs font-semibold text-[#033367] transition-colors hover:bg-[#033367]/5 whitespace-nowrap"
+                      >
+                        <span>Sheet Perbandingan</span>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    )}
+                    {item.isProjectArchived && !isApprover && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onRequestConfirm({
+                            title: 'Kembalikan Proyek ke Aktif?',
+                            description: `Proyek "${item.project.name}" akan dikembalikan ke daftar proyek aktif.`,
+                            confirmLabel: 'Kembalikan Proyek',
+                            tone: 'accent',
+                            onConfirm: () => onUnarchiveProject(item.project.id),
+                          })
+                        }
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#d6dae2] bg-white px-3 text-xs font-semibold text-[#272422] transition-colors hover:bg-[#f7f8fa] whitespace-nowrap"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>Kembalikan Proyek</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="space-y-4">
@@ -293,7 +325,7 @@ export function HistoryArchiveView({
                           )}
                         </div>
 
-                        {isApprover && (
+                        {isApprover && pkg.archivedAt && (
                           <button
                             type="button"
                             onClick={() =>

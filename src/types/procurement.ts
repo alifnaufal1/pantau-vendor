@@ -18,6 +18,8 @@ export interface Project {
   comparisonSheetUrl: string;
   createdAt: string;
   createdBy: string;
+  archivedAt: string | null;
+  archivedBy: string | null;
 }
 
 export interface Vendor {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
 import type { ConfirmDialogState } from '../types/procurement';
 
@@ -9,14 +9,24 @@ interface ConfirmModalProps {
 
 export function ConfirmModal({ dialog, onClose }: ConfirmModalProps) {
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSubmitError(null);
+  }, [dialog]);
 
   if (!dialog) return null;
 
   const handleConfirm = async () => {
     setSubmitting(true);
+    setSubmitError(null);
     try {
       await dialog.onConfirm();
       onClose();
+    } catch (error) {
+      setSubmitError(
+        error instanceof Error ? error.message : 'Terjadi kesalahan saat menyimpan perubahan.',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -69,6 +79,11 @@ export function ConfirmModal({ dialog, onClose }: ConfirmModalProps) {
               <p className="mt-1.5 text-sm leading-relaxed text-[#272422]/80">
                 {dialog.description}
               </p>
+              {submitError && (
+                <p role="alert" className="mt-3 text-sm font-medium text-red-700">
+                  {submitError}
+                </p>
+              )}
             </div>
           </div>
 

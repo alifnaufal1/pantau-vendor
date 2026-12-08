@@ -165,7 +165,12 @@ export default function App() {
       };
     }
 
-    const activeQuotes = data.quotes.filter((q) => !q.archivedAt);
+    const archivedProjectIds = new Set(
+      data.projects.filter((project) => Boolean(project.archivedAt)).map((project) => project.id),
+    );
+    const activeQuotes = data.quotes.filter(
+      (q) => !q.archivedAt && !archivedProjectIds.has(q.projectId),
+    );
     const waitingQuotes = activeQuotes.filter((q) => q.status === 'waiting');
     const waitingPackageCount = new Set(
       waitingQuotes.map((q) => `${q.projectId}:${q.categoryId}`),
@@ -192,9 +197,10 @@ export default function App() {
       }
     });
 
-    const archivedProjectCount = new Set(
-      data.quotes.filter((q) => Boolean(q.archivedAt)).map((q) => q.projectId),
-    ).size;
+    const archivedProjectCount = new Set([
+      ...data.projects.filter((project) => Boolean(project.archivedAt)).map((project) => project.id),
+      ...data.quotes.filter((q) => Boolean(q.archivedAt)).map((q) => q.projectId),
+    ]).size;
 
     return {
       vendorCount: data.vendors.length,
@@ -247,6 +253,7 @@ export default function App() {
 
   const { userProfile, categories, projects, vendors, quotes } = data;
   const isApprover = userProfile.role === 'approver';
+  const activeProjects = projects.filter((project) => !project.archivedAt);
 
   const handleAddCategory = async (name: string) => {
     const res = await procurementApi.addCategory(name);
@@ -402,6 +409,18 @@ export default function App() {
     const res = await procurementApi.unarchivePackage(projectId, categoryId);
     setData(res.bootstrap);
     pushToast('Paket dikembalikan ke daftar proyek aktif.', 'info');
+  };
+
+  const handleArchiveProject = async (projectId: string) => {
+    const res = await procurementApi.archiveProject(projectId);
+    setData(res.bootstrap);
+    pushToast('Proyek berhasil diarsipkan ke History.');
+  };
+
+  const handleUnarchiveProject = async (projectId: string) => {
+    const res = await procurementApi.unarchiveProject(projectId);
+    setData(res.bootstrap);
+    pushToast('Proyek dikembalikan ke daftar proyek aktif.', 'info');
   };
 
   return (
@@ -606,7 +625,7 @@ export default function App() {
         {activeTab === 'projects' && (
           <ProjectQuotesView
             role={userProfile.role}
-            projects={projects}
+            projects={activeProjects}
             categories={categories}
             vendors={vendors}
             quotes={quotes}
@@ -621,6 +640,7 @@ export default function App() {
             onApproveQuote={handleApproveQuote}
             onCancelApproval={handleCancelApproval}
             onArchivePackage={handleArchivePackage}
+            onArchiveProject={handleArchiveProject}
             onRequestConfirm={setConfirmDialog}
           />
         )}
@@ -648,6 +668,7 @@ export default function App() {
             quotes={quotes}
             selectedCategoryId={selectedCategoryId}
             onUnarchivePackage={handleUnarchivePackage}
+            onUnarchiveProject={handleUnarchiveProject}
             onRequestConfirm={setConfirmDialog}
           />
         )}
@@ -657,7 +678,7 @@ export default function App() {
         drawer={drawer}
         onClose={() => setDrawer({ type: 'closed' })}
         categories={categories}
-        projects={projects}
+        projects={activeProjects}
         vendors={vendors}
         onAddCategory={handleAddCategory}
         onDeleteCategory={handleDeleteCategory}
