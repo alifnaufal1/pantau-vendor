@@ -1,0 +1,596 @@
+import { useMemo, useState } from 'react';
+import {
+  Archive,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  MessageCircle,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Search,
+  Trash2,
+} from 'lucide-react';
+import {
+  formatRupiahCompact,
+  formatRupiahFull,
+  formatShortDateId,
+  normalizeWhatsAppUrl,
+  sanitizeExternalUrl,
+} from '../lib/formatters';
+import type {
+  Category,
+  ConfirmDialogState,
+  Project,
+  Quote,
+  UserRole,
+  Vendor,
+} from '../types/procurement';
+
+interface ProjectQuotesViewProps {
+  role: UserRole;
+  projects: Project[];
+  categories: Category[];
+  vendors: Vendor[];
+  quotes: Quote[];
+  selectedCategoryId: string;
+  onAddProject: () => void;
+  onEditProject: (project: Project) => void;
+  onAddQuoteForProject: (projectId: string) => void;
+  onEditQuote: (quote: Quote) => void;
+  onDeleteQuote: (quoteId: string) => Promise<void>;
+  onApproveQuote: (quoteId: string) => Promise<void>;
+  onCancelApproval: (projectId: string, categoryId: string) => Promise<void>;
+  onArchivePackage: (projectId: string, categoryId: string) => Promise<void>;
+  onRequestConfirm: (dialog: ConfirmDialogState) => void;
+}
+
+export function ProjectQuotesView({
+  role,
+  projects,
+  categories,
+  vendors,
+  quotes,
+  selectedCategoryId,
+  onAddProject,
+  onEditProject,
+  onAddQuoteForProject,
+  onEditQuote,
+  onDeleteQuote,
+  onApproveQuote,
+  onCancelApproval,
+  onArchivePackage,
+  onRequestConfirm,
+}: ProjectQuotesViewProps) {
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [projectSearch, setProjectSearch] = useState('');
+  const [hiddenProjectIds, setHiddenProjectIds] = useState<Set<string>>(new Set());
+
+  const isApprover = role === 'approver';
+
+  const categoryMap = useMemo(() => {
+    const map = new Map<string, Category>();
+    categories.forEach((c) => map.set(c.id, c));
+    return map;
+  }, [categories]);
+
+  const vendorMap = useMemo(() => {
+    const map = new Map<string, Vendor>();
+    vendors.forEach((v) => map.set(v.id, v));
+    return map;
+  }, [vendors]);
+
+  const activeQuotes = useMemo(() => quotes.filter((q) => !q.archivedAt), [quotes]);
+
+  const projectSummaries = useMemo(() => {
+    return projects.map((project) => {
+      const projectActiveQuotes = activeQuotes.filter((q) => q.projectId === project.id);
+      const packageMap = new Map<string, Quote[]>();
+
+      projectActiveQuotes.forEach((q) => {
+        if (selectedCategoryId !== 'all' && q.categoryId !== selectedCategoryId) {
+          return;
+        }
+        const existing = packageMap.get(q.categoryId) ?? [];
+        existing.push(q);
+        packageMap.set(q.categoryId, existing);
+      });
+
+      const packages = Array.from(packageMap.entries()).map(([categoryId, pkgQuotes]) => {
+        const sortedQuotes = [...pkgQuotes].sort((a, b) => {
+          if (a.status === 'approved' && b.status !== 'approved') return -1;
+          if (b.status === 'approved' && a.status !== 'approved') return 1;
+          if (a.amount !== null && b.amount !== null) return a.amount - b.amount;
+          if (a.amount !== null) return -1;
+          if (b.amount !== null) return 1;
+          return a.createdAt.localeCompare(b.createdAt);
+        });
+
+        const numericAmounts = sortedQuotes
+          .filter((q) => q.amount !== null && q.amount > 0 && q.status !== 'rejected')
+          .map((q) => q.amount as number);
+        const lowestAmount = numericAmounts.length > 1 ? Math.min(...numericAmounts) : null;
+        const approvedQuote = sortedQuotes.find((q) => q.status === 'approved') ?? null;
+
+        return {
+          categoryId,
+          categoryName: categoryMap.get(categoryId)?.name ?? 'Kategori Lainnya',
+          quotes: sortedQuotes,
+          lowestAmount,
+          approvedQuote,
+        };
+      });
+
+      packages.sort((a, b) => a.categoryName.localeCompare(b.categoryName, 'id'));
+
+      const totalPackages = new Set(projectActiveQuotes.map((q) => q.categoryId)).size;
+      const approvedPackages = new Set(
+        projectActiveQuotes.filter((q) => q.status === 'approved').map((q) => q.categoryId),
+      ).size;
+
+      return {
+        project,
+        packages,
+        totalPackages,
+        approvedPackages,
+      };
+    });
+  }, [projects, activeQuotes, selectedCategoryId, categoryMap]);
+
+  const searchableFilterProjects = useMemo(() => {
+    const q = projectSearch.trim().toLowerCase();
+    if (!q) return projectSummaries;
+    return projectSummaries.filter((item) => item.project.name.toLowerCase().includes(q));
+  }, [projectSummaries, projectSearch]);
+
+  const visibleProjects = useMemo(() => {
+    return projectSummaries.filter((item) => {
+      if (hiddenProjectIds.has(item.project.id)) return false;
+      if (selectedCategoryId !== 'all' && item.packages.length === 0) return false;
+      return true;
+    });
+  }, [projectSummaries, hiddenProjectIds, selectedCategoryId]);
+
+  const toggleProjectVisibility = (projectId: string) => {
+    setHiddenProjectIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(projectId)) next.delete(projectId);
+      else next.add(projectId);
+      return next;
+    });
+  };
+
+  if (projects.length === 0) {
+    return (
+      <div className="rounded-2xl border border-dashed border-[#d6dae2] bg-white px-6 py-14 text-center">
+        <h3 className="text-base font-bold text-[#0a172e]">Belum Ada Proyek Ekspansi</h3>
+        <p className="mx-auto mt-1.5 max-w-md text-sm text-[#272422]/70">
+          Tambahkan proyek cabang klinik pertama untuk mulai mencatat penawaran vendor berdasarkan kategori pekerjaan.
+        </p>
+        <button
+          type="button"
+          onClick={onAddProject}
+          className="mt-5 inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-[#033367] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#0a172e]"
+        >
+          <Plus className="h-4 w-4" />
+          <span>Tambah Proyek Pertama</span>
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="rounded-xl border border-[#e6e8ec] bg-white">
+        <button
+          type="button"
+          onClick={() => setFilterOpen((prev) => !prev)}
+          className="flex min-h-[44px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm transition-colors hover:bg-[#f7f8fa]"
+        >
+          <div className="flex items-center gap-2 font-semibold text-[#0a172e]">
+            {filterOpen ? (
+              <ChevronDown className="h-4 w-4 text-[#033367]" />
+            ) : (
+              <ChevronRight className="h-4 w-4 text-[#033367]" />
+            )}
+            <span>Pilih Proyek yang Ditampilkan</span>
+            <span className="font-normal text-[#272422]/60 tabular-nums">
+              · {projects.length - hiddenProjectIds.size} dari {projects.length} proyek tampil
+            </span>
+          </div>
+        </button>
+
+        {filterOpen && (
+          <div className="border-t border-[#e6e8ec] px-4 py-4">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#272422]/45" />
+                <input
+                  type="text"
+                  value={projectSearch}
+                  onChange={(e) => setProjectSearch(e.target.value)}
+                  placeholder="Cari nama proyek..."
+                  className="min-h-[40px] w-full rounded-lg border border-[#d6dae2] bg-white pl-9 pr-3 text-sm text-[#0a172e] placeholder:text-[#272422]/45 focus:border-[#033367] focus:outline-none"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setHiddenProjectIds(new Set())}
+                  className="min-h-[40px] rounded-lg border border-[#d6dae2] bg-white px-3.5 text-xs font-semibold text-[#0a172e] hover:bg-[#f7f8fa] whitespace-nowrap"
+                >
+                  Pilih Semua
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHiddenProjectIds(new Set(projects.map((p) => p.id)))}
+                  className="min-h-[40px] rounded-lg border border-[#d6dae2] bg-white px-3.5 text-xs font-semibold text-[#272422]/75 hover:bg-[#f7f8fa] whitespace-nowrap"
+                >
+                  Kosongkan
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {searchableFilterProjects.map(({ project, totalPackages }) => {
+                const checked = !hiddenProjectIds.has(project.id);
+                return (
+                  <label
+                    key={project.id}
+                    className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-[#e6e8ec] px-3 py-2 text-sm hover:bg-[#f7f8fa]"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleProjectVisibility(project.id)}
+                      className="h-4 w-4 rounded border-[#d6dae2] accent-[#033367]"
+                    />
+                    <span className="truncate font-medium text-[#0a172e]">{project.name}</span>
+                    <span className="ml-auto text-xs text-[#272422]/55 tabular-nums whitespace-nowrap">
+                      {totalPackages} paket
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <p className="text-xs leading-relaxed text-[#272422]/70">
+        {isApprover
+          ? 'Klik ACC pada vendor terpilih untuk menyetujui penawaran (penawar lain pada paket yang sama otomatis berstatus Gugur). Setelah paket final, klik Arsipkan untuk memindahkan ke tab History.'
+          : 'Daftar proyek aktif dikelompokkan berdasarkan kategori pekerjaan. Keputusan persetujuan (ACC) dan pengarsipan dilakukan oleh Approver.'}
+      </p>
+
+      {visibleProjects.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-[#d6dae2] bg-white px-6 py-10 text-center text-sm text-[#272422]/65">
+          Tidak ada proyek atau penawaran yang cocok dengan filter saat ini.
+        </div>
+      ) : (
+        <div className="space-y-8">
+          {visibleProjects.map(({ project, packages, totalPackages, approvedPackages }) => {
+            const safeSheetUrl = sanitizeExternalUrl(project.comparisonSheetUrl);
+            const progressPercent =
+              totalPackages > 0 ? Math.round((approvedPackages / totalPackages) * 100) : 0;
+
+            return (
+              <section key={project.id} className="space-y-3">
+                <div className="flex flex-col gap-3 border-b border-[#0a172e]/15 pb-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <h3 className="text-lg font-bold tracking-tight text-[#0a172e]">
+                        {project.name}
+                      </h3>
+                      <span className="text-xs text-[#272422]/65 tabular-nums">
+                        {totalPackages} paket · {approvedPackages} disetujui
+                      </span>
+                    </div>
+                    {totalPackages > 0 && (
+                      <div className="flex items-center gap-2.5">
+                        <div className="h-1.5 w-32 overflow-hidden rounded-full bg-[#e6e8ec]">
+                          <div
+                            className="h-full rounded-full bg-[#033367] transition-all duration-300"
+                            style={{ width: `${progressPercent}%` }}
+                          />
+                        </div>
+                        <span className="text-[11px] font-medium text-[#272422]/60 tabular-nums">
+                          {progressPercent}% selesai
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {safeSheetUrl && (
+                      <a
+                        href={safeSheetUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#033367]/25 bg-white px-3 text-xs font-semibold text-[#033367] transition-colors hover:bg-[#033367]/5 whitespace-nowrap"
+                      >
+                        <span>Sheet Perbandingan</span>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onEditProject(project)}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#d6dae2] bg-white px-3 text-xs font-semibold text-[#272422] transition-colors hover:bg-[#f7f8fa] whitespace-nowrap"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      <span>Edit Proyek</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onAddQuoteForProject(project.id)}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#033367] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#0a172e] whitespace-nowrap"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Penawaran</span>
+                    </button>
+                  </div>
+                </div>
+
+                {packages.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[#d6dae2] bg-white px-5 py-8 text-center">
+                    <p className="text-sm text-[#272422]/65">
+                      Belum ada penawaran masuk pada proyek ini.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {packages.map((pkg) => (
+                      <div
+                        key={`${project.id}-${pkg.categoryId}`}
+                        className="overflow-hidden rounded-xl border border-[#e6e8ec] bg-white"
+                      >
+                        <div className="flex flex-col gap-2 border-b border-[#e6e8ec] bg-[#f7f8fa] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                            <h4 className="text-sm font-bold text-[#0a172e]">
+                              {pkg.categoryName}
+                            </h4>
+                            <span className="text-xs text-[#272422]/60 tabular-nums">
+                              · {pkg.quotes.length} vendor
+                            </span>
+                            {pkg.approvedQuote && (
+                              <span className="text-xs font-semibold text-emerald-700">
+                                · Terpilih: {vendorMap.get(pkg.approvedQuote.vendorId)?.name ?? 'Vendor'}
+                              </span>
+                            )}
+                          </div>
+
+                          {isApprover && pkg.approvedQuote && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onRequestConfirm({
+                                    title: 'Batalkan Persetujuan?',
+                                    description: `Status ACC pada kategori "${pkg.categoryName}" di proyek "${project.name}" akan dibatalkan sehingga seluruh penawaran dapat ditinjau ulang.`,
+                                    confirmLabel: 'Batalkan ACC',
+                                    tone: 'accent',
+                                    onConfirm: () => onCancelApproval(project.id, pkg.categoryId),
+                                  })
+                                }
+                                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#d6dae2] bg-white px-2.5 text-xs font-semibold text-[#272422] hover:bg-[#f7f8fa] whitespace-nowrap"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                <span>Batalkan ACC</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onRequestConfirm({
+                                    title: 'Arsipkan Paket Pekerjaan?',
+                                    description: `Paket "${pkg.categoryName}" untuk proyek "${project.name}" akan dipindahkan ke tab History (Arsip).`,
+                                    confirmLabel: 'Arsipkan Sekarang',
+                                    tone: 'primary',
+                                    onConfirm: () => onArchivePackage(project.id, pkg.categoryId),
+                                  })
+                                }
+                                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-[#033367] px-3 text-xs font-semibold text-white hover:bg-[#0a172e] whitespace-nowrap"
+                              >
+                                <Archive className="h-3.5 w-3.5" />
+                                <span>Arsipkan</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="divide-y divide-[#e6e8ec]">
+                          {pkg.quotes.map((quote) => {
+                            const vendor = vendorMap.get(quote.vendorId);
+                            const waUrl = normalizeWhatsAppUrl(vendor?.chatContact);
+                            const quoteDocUrl = sanitizeExternalUrl(quote.originalQuoteUrl);
+                            const isLowest =
+                              pkg.lowestAmount !== null &&
+                              quote.amount !== null &&
+                              quote.amount === pkg.lowestAmount &&
+                              quote.status !== 'rejected';
+                            const isRejected = quote.status === 'rejected';
+                            const isApproved = quote.status === 'approved';
+
+                            return (
+                              <div
+                                key={quote.id}
+                                className={`flex flex-col gap-3 px-4 py-3.5 transition-colors sm:flex-row sm:items-center sm:justify-between ${
+                                  isApproved ? 'bg-emerald-50/35' : isRejected ? 'bg-[#f7f8fa]/50 opacity-75' : 'hover:bg-[#f7f8fa]/70'
+                                }`}
+                              >
+                                <div className="min-w-0 flex-1 space-y-1.5">
+                                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                                    <span
+                                      className={`text-sm font-bold ${
+                                        isRejected ? 'line-through text-[#272422]/60' : 'text-[#0a172e]'
+                                      }`}
+                                    >
+                                      {vendor?.name ?? 'Vendor tidak ditemukan'}
+                                    </span>
+
+                                    <QuoteStatusLabel status={quote.status} />
+
+                                    {isLowest && (
+                                      <span className="rounded-md border border-[#033367]/30 bg-[#033367]/5 px-2 py-0.5 text-[11px] font-semibold text-[#033367] whitespace-nowrap">
+                                        Terendah
+                                      </span>
+                                    )}
+
+                                    {isApproved && quote.approvedAt && (
+                                      <span className="text-xs text-[#272422]/65 tabular-nums">
+                                        Disetujui {formatShortDateId(quote.approvedAt)}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {quote.notes && (
+                                    <p className="text-xs leading-relaxed text-[#033367]/90">
+                                      {quote.notes}
+                                    </p>
+                                  )}
+
+                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#272422]/70">
+                                    {vendor?.pic && <span>PIC: {vendor.pic}</span>}
+                                    {quoteDocUrl && (
+                                      <a
+                                        href={quoteDocUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 font-semibold text-[#033367] hover:underline"
+                                      >
+                                        <span>Buka Penawaran Asli</span>
+                                        <ExternalLink className="h-3 w-3" />
+                                      </a>
+                                    )}
+                                    {waUrl && (
+                                      <a
+                                        href={waUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline"
+                                      >
+                                        <MessageCircle className="h-3.5 w-3.5" />
+                                        <span>Chat Vendor</span>
+                                      </a>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
+                                  <div className="text-left sm:text-right">
+                                    <div
+                                      title={formatRupiahFull(quote.amount)}
+                                      className={`text-sm font-bold tabular-nums ${
+                                        isRejected ? 'text-[#272422]/50' : 'text-[#0a172e]'
+                                      }`}
+                                    >
+                                      {quote.amount !== null ? formatRupiahFull(quote.amount) : 'Menunggu nominal'}
+                                    </div>
+                                    {quote.amount !== null && quote.amount >= 1_000_000 && (
+                                      <div className="text-[11px] text-[#272422]/55 tabular-nums">
+                                        {formatRupiahCompact(quote.amount)}
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  <div className="flex items-center gap-1.5">
+                                    {isApprover && !isApproved && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onRequestConfirm({
+                                            title: `ACC Penawaran ${vendor?.name ?? 'Vendor'}?`,
+                                            description: `Vendor ini akan ditetapkan sebagai pemenang kategori "${pkg.categoryName}" pada proyek "${project.name}". Penawar lain pada paket ini otomatis ditandai Gugur.`,
+                                            confirmLabel: 'Setujui (ACC)',
+                                            tone: 'primary',
+                                            onConfirm: () => onApproveQuote(quote.id),
+                                          })
+                                        }
+                                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#ef8423] px-3 text-xs font-bold text-[#0a172e] transition-colors hover:bg-[#e07616] whitespace-nowrap"
+                                      >
+                                        <Check className="h-3.5 w-3.5" />
+                                        <span>ACC</span>
+                                      </button>
+                                    )}
+
+                                    <button
+                                      type="button"
+                                      onClick={() => onEditQuote(quote)}
+                                      title="Edit penawaran"
+                                      aria-label="Edit penawaran"
+                                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#e6e8ec] text-[#272422]/70 transition-colors hover:bg-[#f7f8fa] hover:text-[#0a172e]"
+                                    >
+                                      <Pencil className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onRequestConfirm({
+                                          title: 'Hapus Penawaran?',
+                                          description: `Penawaran dari "${vendor?.name ?? 'vendor ini'}" pada proyek "${project.name}" akan dihapus permanen.`,
+                                          confirmLabel: 'Hapus Penawaran',
+                                          tone: 'danger',
+                                          onConfirm: () => onDeleteQuote(quote.id),
+                                        })
+                                      }
+                                      title="Hapus penawaran"
+                                      aria-label="Hapus penawaran"
+                                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#e6e8ec] text-[#272422]/70 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function QuoteStatusLabel({ status }: { status: Quote['status'] }) {
+  if (status === 'approved') {
+    return (
+      <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800 whitespace-nowrap">
+        ACC
+      </span>
+    );
+  }
+  if (status === 'rejected') {
+    return (
+      <span className="rounded-md bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700 whitespace-nowrap">
+        Gugur
+      </span>
+    );
+  }
+  if (status === 'negotiating') {
+    return (
+      <span className="rounded-md bg-[#fde7c2] px-2 py-0.5 text-[11px] font-bold text-[#0a172e] whitespace-nowrap">
+        Negosiasi
+      </span>
+    );
+  }
+  if (status === 'waiting') {
+    return (
+      <span className="rounded-md bg-[#f7f8fa] border border-[#d6dae2] px-2 py-0.5 text-[11px] font-semibold text-[#272422]/75 whitespace-nowrap">
+        Menunggu Harga
+      </span>
+    );
+  }
+  return (
+    <span className="rounded-md bg-[#fde7c2]/70 px-2 py-0.5 text-[11px] font-bold text-[#0a172e] whitespace-nowrap">
+      Penawaran Masuk
+    </span>
+  );
+}

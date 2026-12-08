@@ -1,0 +1,6 @@
+{
+  "name": "Pantau Vendor - WM Center Expansion",
+  "description": "Sistem pendataan vendor, evaluasi penawaran, dan persetujuan pengadaan untuk ekspansi klinik WM Center.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
