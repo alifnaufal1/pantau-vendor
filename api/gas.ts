@@ -1,5 +1,4 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import firebaseConfig from '../firebase-applet-config.json';
 
 const FIREBASE_JWKS = createRemoteJWKSet(
   new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'),
@@ -52,7 +51,18 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     const token = authHeader.slice('Bearer '.length).trim();
-    const projectId = process.env.FIREBASE_PROJECT_ID?.trim() || firebaseConfig.projectId;
+    const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
+    if (!projectId) {
+      return Response.json(
+        {
+          ok: false,
+          code: 'SERVER_CONFIG_ERROR',
+          message: 'FIREBASE_PROJECT_ID belum diatur di Vercel.',
+        },
+        { status: 500 },
+      );
+    }
+
     const { payload } = await jwtVerify(token, FIREBASE_JWKS, {
       issuer: `https://securetoken.google.com/${projectId}`,
       audience: projectId,
