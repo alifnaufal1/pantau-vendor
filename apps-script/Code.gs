@@ -24,9 +24,12 @@ var SHEET_SCHEMAS = {
     'archivedBy',
     'createdAt',
     'createdBy',
+    'vendorArchivedAt',
+    'vendorArchivedBy',
   ],
 };
 
+var SCHEMA_CACHE_KEY = 'schema:vendor-archive:v1';
 var DRIVE_UPLOAD_FOLDER_ID = '1_CmSC_P-2FJEynHw_XeS7YvUZxBnKXsN';
 var MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
 
@@ -67,8 +70,6 @@ function doPost(e) {
     }
 
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-    ensureSheets_(ss);
-
     var userRecord = findAuthorizedUser_(ss, actorEmail);
     if (!userRecord) {
       return jsonOut({
@@ -84,10 +85,25 @@ function doPost(e) {
       role: userRecord.role,
     };
 
+    ensureSheetsForRequest_(ss);
+
+    if (action === 'verifyAndBootstrap' && payload.forceRefresh) {
+      CacheService.getScriptCache().remove('bootstrap:v2');
+    } else if (action !== 'verifyAndBootstrap' && action !== 'getHistoryData') {
+      CacheService.getScriptCache().remove('bootstrap:v2');
+    }
+
     if (action === 'verifyAndBootstrap') {
       return jsonOut({
         ok: true,
-        data: buildBootstrap_(ss, effectiveUser),
+        data: getCachedBootstrap_(ss, effectiveUser),
+      });
+    }
+
+    if (action === 'getHistoryData') {
+      return jsonOut({
+        ok: true,
+        data: buildHistoryData_(ss),
       });
     }
 
@@ -101,7 +117,7 @@ function doPost(e) {
         return String(c.name || '').trim().toLowerCase() === catName.toLowerCase();
       })[0];
       if (existingCat) {
-        return jsonOut({ ok: true, data: { category: existingCat, bootstrap: buildBootstrap_(ss, effectiveUser) } });
+        return mutationResponse_(ss, effectiveUser, body, { category: existingCat });
       }
       var newCat = {
         id: generateId_('cat'),
@@ -109,7 +125,7 @@ function doPost(e) {
         createdAt: new Date().toISOString(),
       };
       appendObject_(ss.getSheetByName('categories'), SHEET_SCHEMAS.categories, newCat);
-      return jsonOut({ ok: true, data: { category: newCat, bootstrap: buildBootstrap_(ss, effectiveUser) } });
+      return mutationResponse_(ss, effectiveUser, body, { category: newCat });
     }
 
     if (action === 'deleteCategory') {
@@ -126,7 +142,7 @@ function doPost(e) {
         });
       }
       deleteById_(ss.getSheetByName('categories'), categoryId);
-      return jsonOut({ ok: true, data: { bootstrap: buildBootstrap_(ss, effectiveUser) } });
+      return mutationResponse_(ss, effectiveUser, body, { id: categoryId });
     }
 
     if (action === 'addProject') {
@@ -144,7 +160,7 @@ function doPost(e) {
         archivedBy: '',
       };
       appendObject_(ss.getSheetByName('projects'), SHEET_SCHEMAS.projects, newProject);
-      return jsonOut({ ok: true, data: { project: newProject, bootstrap: buildBootstrap_(ss, effectiveUser) } });
+      return mutationResponse_(ss, effectiveUser, body, { project: projectToResponse_(newProject) });
     }
 
     if (action === 'updateProject') {
@@ -153,19 +169,22 @@ function doPost(e) {
       if (!projId || !updatedName) {
         return jsonOut({ ok: false, code: 'VALIDATION_ERROR', message: 'Data proyek tidak lengkap.' });
       }
+      var updatedProjectUrl = resolveAttachmentUrl_(payload, 'comparisonSheetUrl');
       updateById_(ss.getSheetByName('projects'), SHEET_SCHEMAS.projects, projId, {
         name: updatedName,
-        comparisonSheetUrl: resolveAttachmentUrl_(payload, 'comparisonSheetUrl'),
+        comparisonSheetUrl: updatedProjectUrl,
       });
-      return jsonOut({ ok: true, data: { bootstrap: buildBootstrap_(ss, effectiveUser) } });
+      return mutationResponse_(ss, effectiveUser, body, {
+        project: { id: projId, comparisonSheetUrl: updatedProjectUrl },
+      });
     }
 
     if (action === 'archiveProject' || action === 'unarchiveProject') {
-      if (effectiveUser.role !== 'requester') {
+      if (action === 'unarchiveProject' && effectiveUser.role !== 'requester') {
         return jsonOut({
           ok: false,
           code: 'FORBIDDEN',
-          message: 'Hanya pengguna dengan peran Requester yang dapat mengarsipkan atau mengembalikan proyek.',
+          message: 'Hanya pengguna dengan peran Requester yang dapat mengembalikan proyek.',
         });
       }
 
@@ -179,11 +198,16 @@ function doPost(e) {
       }
 
       var isArchiveAction = action === 'archiveProject';
+      var projectArchiveTime = isArchiveAction ? new Date().toISOString() : '';
       updateById_(projectSheet, SHEET_SCHEMAS.projects, projectIdToArchive, {
-        archivedAt: isArchiveAction ? new Date().toISOString() : '',
+        archivedAt: projectArchiveTime,
         archivedBy: isArchiveAction ? effectiveUser.email : '',
       });
-      return jsonOut({ ok: true, data: { bootstrap: buildBootstrap_(ss, effectiveUser) } });
+      return mutationResponse_(ss, effectiveUser, body, {
+        projectId: projectIdToArchive,
+        archivedAt: projectArchiveTime || null,
+        archivedBy: isArchiveAction ? effectiveUser.email : null,
+      });
     }
 
     if (action === 'addVendor') {
@@ -228,7 +252,7 @@ function doPost(e) {
         createdBy: effectiveUser.email,
       };
       appendObject_(ss.getSheetByName('vendors'), SHEET_SCHEMAS.vendors, newVendor);
-      return jsonOut({ ok: true, data: { vendor: newVendor, bootstrap: buildBootstrap_(ss, effectiveUser) } });
+      return mutationResponse_(ss, effectiveUser, body, { vendor: newVendor });
     }
 
     if (action === 'updateVendor') {
@@ -266,7 +290,7 @@ function doPost(e) {
         description: String(payload.description || '').trim(),
         chatContact: String(payload.chatContact || '').trim(),
       });
-      return jsonOut({ ok: true, data: { bootstrap: buildBootstrap_(ss, effectiveUser) } });
+      return mutationResponse_(ss, effectiveUser, body, { id: editVendorId });
     }
 
     if (action === 'deleteVendor') {
@@ -275,7 +299,7 @@ function doPost(e) {
       deleteQuotesWhere_(ss.getSheetByName('quotes'), function (q) {
         return String(q.vendorId) === delVendorId && !q.archivedAt;
       });
-      return jsonOut({ ok: true, data: { bootstrap: buildBootstrap_(ss, effectiveUser) } });
+      return mutationResponse_(ss, effectiveUser, body, { id: delVendorId });
     }
 
     if (action === 'addQuote') {
@@ -305,29 +329,62 @@ function doPost(e) {
         approvedBy: '',
         archivedAt: '',
         archivedBy: '',
+        vendorArchivedAt: '',
+        vendorArchivedBy: '',
         createdAt: new Date().toISOString(),
         createdBy: effectiveUser.email,
       };
       appendObject_(ss.getSheetByName('quotes'), SHEET_SCHEMAS.quotes, newQuote);
-      return jsonOut({ ok: true, data: { quote: newQuote, bootstrap: buildBootstrap_(ss, effectiveUser) } });
+      return mutationResponse_(ss, effectiveUser, body, { quote: quoteToResponse_(newQuote) });
     }
 
     if (action === 'updateQuote') {
       var uQuoteId = String(payload.id || '').trim();
+      var updateQuoteSheet = ss.getSheetByName('quotes');
+      var quoteToUpdate = readSheetObjects_(updateQuoteSheet).filter(function (quote) {
+        return String(quote.id) === uQuoteId;
+      })[0];
+      if (!quoteToUpdate) {
+        return jsonOut({ ok: false, code: 'NOT_FOUND', message: 'Penawaran tidak ditemukan.' });
+      }
+      if (quoteToUpdate.vendorArchivedAt || quoteToUpdate.archivedAt) {
+        return jsonOut({ ok: false, code: 'QUOTE_ARCHIVED', message: 'Penawaran arsip harus dikembalikan sebelum diedit.' });
+      }
       var uAmount = payload.amount === null || payload.amount === '' || payload.amount === undefined ? '' : Number(payload.amount);
-      updateById_(ss.getSheetByName('quotes'), SHEET_SCHEMAS.quotes, uQuoteId, {
+      var updatedQuoteUrl = resolveAttachmentUrl_(payload, 'originalQuoteUrl');
+      var updatedQuoteStatus = String(payload.status || 'submitted');
+      var updatedQuoteNotes = String(payload.notes || '').trim();
+      updateById_(updateQuoteSheet, SHEET_SCHEMAS.quotes, uQuoteId, {
         amount: isNaN(uAmount) ? '' : uAmount,
-        status: String(payload.status || 'submitted'),
-        notes: String(payload.notes || '').trim(),
-        originalQuoteUrl: resolveAttachmentUrl_(payload, 'originalQuoteUrl'),
+        status: updatedQuoteStatus,
+        notes: updatedQuoteNotes,
+        originalQuoteUrl: updatedQuoteUrl,
       });
-      return jsonOut({ ok: true, data: { bootstrap: buildBootstrap_(ss, effectiveUser) } });
+      return mutationResponse_(ss, effectiveUser, body, {
+        quote: {
+          id: uQuoteId,
+          amount: isNaN(uAmount) || uAmount === '' ? null : uAmount,
+          status: updatedQuoteStatus,
+          notes: updatedQuoteNotes,
+          originalQuoteUrl: updatedQuoteUrl,
+        },
+      });
     }
 
     if (action === 'deleteQuote') {
       var dQuoteId = String(payload.id || '').trim();
-      deleteById_(ss.getSheetByName('quotes'), dQuoteId);
-      return jsonOut({ ok: true, data: { bootstrap: buildBootstrap_(ss, effectiveUser) } });
+      var deleteQuoteSheet = ss.getSheetByName('quotes');
+      var quoteToDelete = readSheetObjects_(deleteQuoteSheet).filter(function (quote) {
+        return String(quote.id) === dQuoteId;
+      })[0];
+      if (!quoteToDelete) {
+        return jsonOut({ ok: false, code: 'NOT_FOUND', message: 'Penawaran tidak ditemukan.' });
+      }
+      if (quoteToDelete.vendorArchivedAt || quoteToDelete.archivedAt) {
+        return jsonOut({ ok: false, code: 'QUOTE_ARCHIVED', message: 'Penawaran arsip harus dikembalikan sebelum dihapus.' });
+      }
+      deleteById_(deleteQuoteSheet, dQuoteId);
+      return mutationResponse_(ss, effectiveUser, body, { id: dQuoteId });
     }
 
     if (action === 'approveQuote') {
@@ -343,25 +400,34 @@ function doPost(e) {
       if (!target) {
         return jsonOut({ ok: false, code: 'NOT_FOUND', message: 'Penawaran tidak ditemukan.' });
       }
+      if (target.archivedAt || target.vendorArchivedAt) {
+        return jsonOut({ ok: false, code: 'QUOTE_ARCHIVED', message: 'Penawaran arsip tidak dapat disetujui.' });
+      }
       var nowIso = new Date().toISOString();
-      allQuotes.forEach(function (q) {
-        if (String(q.projectId) === String(target.projectId) && String(q.categoryId) === String(target.categoryId) && !q.archivedAt) {
+      updateRows_(quotesSheet, function (q) {
+        if (String(q.projectId) === String(target.projectId) && String(q.categoryId) === String(target.categoryId) && !q.archivedAt && !q.vendorArchivedAt) {
           if (String(q.id) === targetQuoteId) {
-            updateById_(quotesSheet, SHEET_SCHEMAS.quotes, q.id, {
+            return {
               status: 'approved',
               approvedAt: nowIso,
               approvedBy: effectiveUser.email,
-            });
-          } else {
-            updateById_(quotesSheet, SHEET_SCHEMAS.quotes, q.id, {
-              status: 'rejected',
-              approvedAt: '',
-              approvedBy: '',
-            });
+            };
           }
+          return {
+            status: 'rejected',
+            approvedAt: '',
+            approvedBy: '',
+          };
         }
+        return null;
       });
-      return jsonOut({ ok: true, data: { bootstrap: buildBootstrap_(ss, effectiveUser) } });
+      return mutationResponse_(ss, effectiveUser, body, {
+        quoteId: targetQuoteId,
+        projectId: String(target.projectId),
+        categoryId: String(target.categoryId),
+        approvedAt: nowIso,
+        approvedBy: effectiveUser.email,
+      });
     }
 
     if (action === 'cancelApproval') {
@@ -371,39 +437,79 @@ function doPost(e) {
       var cProjId = String(payload.projectId || '').trim();
       var cCatId = String(payload.categoryId || '').trim();
       var qSheet = ss.getSheetByName('quotes');
-      var list = readSheetObjects_(qSheet);
-      list.forEach(function (q) {
-        if (String(q.projectId) === cProjId && String(q.categoryId) === cCatId && !q.archivedAt) {
+      updateRows_(qSheet, function (q) {
+        if (String(q.projectId) === cProjId && String(q.categoryId) === cCatId && !q.archivedAt && !q.vendorArchivedAt) {
           if (q.status === 'approved' || q.status === 'rejected') {
-            updateById_(qSheet, SHEET_SCHEMAS.quotes, q.id, {
+            return {
               status: 'submitted',
               approvedAt: '',
               approvedBy: '',
-            });
+            };
           }
         }
+        return null;
       });
-      return jsonOut({ ok: true, data: { bootstrap: buildBootstrap_(ss, effectiveUser) } });
+      return mutationResponse_(ss, effectiveUser, body, { projectId: cProjId, categoryId: cCatId });
     }
 
     if (action === 'archivePackage') {
-      if (effectiveUser.role !== 'approver') {
-        return jsonOut({ ok: false, code: 'FORBIDDEN', message: 'Hanya pengguna dengan peran Approver yang dapat mengarsipkan paket.' });
-      }
       var aProjId = String(payload.projectId || '').trim();
       var aCatId = String(payload.categoryId || '').trim();
       var archSheet = ss.getSheetByName('quotes');
-      var archList = readSheetObjects_(archSheet);
       var archTime = new Date().toISOString();
-      archList.forEach(function (q) {
+      updateRows_(archSheet, function (q) {
         if (String(q.projectId) === aProjId && String(q.categoryId) === aCatId && !q.archivedAt) {
-          updateById_(archSheet, SHEET_SCHEMAS.quotes, q.id, {
+          return {
             archivedAt: archTime,
             archivedBy: effectiveUser.email,
-          });
+          };
         }
+        return null;
       });
-      return jsonOut({ ok: true, data: { bootstrap: buildBootstrap_(ss, effectiveUser) } });
+      return mutationResponse_(ss, effectiveUser, body, {
+        projectId: aProjId,
+        categoryId: aCatId,
+        archivedAt: archTime,
+        archivedBy: effectiveUser.email,
+      });
+    }
+
+    if (action === 'archiveVendorQuote' || action === 'unarchiveVendorQuote') {
+      var vendorQuoteId = String(payload.quoteId || '').trim();
+      var vendorQuoteSheet = ss.getSheetByName('quotes');
+      var vendorQuote = readSheetObjects_(vendorQuoteSheet).filter(function (quote) {
+        return String(quote.id) === vendorQuoteId;
+      })[0];
+      if (!vendorQuoteId || !vendorQuote) {
+        return jsonOut({ ok: false, code: 'NOT_FOUND', message: 'Penawaran vendor tidak ditemukan.' });
+      }
+      if (vendorQuote.archivedAt) {
+        return jsonOut({
+          ok: false,
+          code: 'QUOTE_IN_HISTORY',
+          message: 'Penawaran berada di History. Pulihkan paket dari History terlebih dahulu.',
+        });
+      }
+      var vendorQuoteProject = readSheetObjects_(ss.getSheetByName('projects')).filter(function (project) {
+        return String(project.id) === String(vendorQuote.projectId);
+      })[0];
+      if (!vendorQuoteProject || vendorQuoteProject.archivedAt) {
+        return jsonOut({
+          ok: false,
+          code: 'PROJECT_ARCHIVED',
+          message: 'Penawaran pada proyek arsip tidak dapat diubah.',
+        });
+      }
+      var vendorArchiveTime = action === 'archiveVendorQuote' ? new Date().toISOString() : '';
+      updateById_(vendorQuoteSheet, SHEET_SCHEMAS.quotes, vendorQuoteId, {
+        vendorArchivedAt: vendorArchiveTime,
+        vendorArchivedBy: action === 'archiveVendorQuote' ? effectiveUser.email : '',
+      });
+      vendorQuote.vendorArchivedAt = vendorArchiveTime;
+      vendorQuote.vendorArchivedBy = action === 'archiveVendorQuote' ? effectiveUser.email : '';
+      return mutationResponse_(ss, effectiveUser, body, {
+        quote: quoteToResponse_(vendorQuote),
+      });
     }
 
     if (action === 'unarchivePackage') {
@@ -413,16 +519,16 @@ function doPost(e) {
       var uProjId = String(payload.projectId || '').trim();
       var uCatId = String(payload.categoryId || '').trim();
       var unarchSheet = ss.getSheetByName('quotes');
-      var unarchList = readSheetObjects_(unarchSheet);
-      unarchList.forEach(function (q) {
+      updateRows_(unarchSheet, function (q) {
         if (String(q.projectId) === uProjId && String(q.categoryId) === uCatId && q.archivedAt) {
-          updateById_(unarchSheet, SHEET_SCHEMAS.quotes, q.id, {
+          return {
             archivedAt: '',
             archivedBy: '',
-          });
+          };
         }
+        return null;
       });
-      return jsonOut({ ok: true, data: { bootstrap: buildBootstrap_(ss, effectiveUser) } });
+      return mutationResponse_(ss, effectiveUser, body, { projectId: uProjId, categoryId: uCatId });
     }
 
     return jsonOut({ ok: false, code: 'UNKNOWN_ACTION', message: 'Aksi tidak dikenali.' });
@@ -431,6 +537,19 @@ function doPost(e) {
   } finally {
     lock.releaseLock();
   }
+}
+
+function mutationResponse_(ss, userProfile, body, data) {
+  if (Number(body.payload && body.payload._clientVersion) === 2) {
+    return jsonOut({ ok: true, data: data });
+  }
+
+  var legacyData = {};
+  Object.keys(data).forEach(function (key) {
+    legacyData[key] = data[key];
+  });
+  legacyData.bootstrap = buildBootstrap_(ss, userProfile);
+  return jsonOut({ ok: true, data: legacyData });
 }
 
 function ensureSheets_(ss) {
@@ -446,7 +565,7 @@ function ensureSheets_(ss) {
       sheet.appendRow(headers);
       sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
       sheet.setFrozenRows(1);
-    } else if (sheetName === 'projects') {
+    } else {
       var existingHeaders = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(function (header) {
         return String(header).trim();
       });
@@ -475,6 +594,13 @@ function ensureSheets_(ss) {
   }
 }
 
+function ensureSheetsForRequest_(ss) {
+  var cache = CacheService.getScriptCache();
+  if (cache.get(SCHEMA_CACHE_KEY) === 'ready') return;
+  ensureSheets_(ss);
+  cache.put(SCHEMA_CACHE_KEY, 'ready', 21600);
+}
+
 function findAuthorizedUser_(ss, email) {
   var rows = readSheetObjects_(ss.getSheetByName('users'));
   for (var i = 0; i < rows.length; i++) {
@@ -494,6 +620,54 @@ function findAuthorizedUser_(ss, email) {
 }
 
 function buildBootstrap_(ss, userProfile) {
+  var projectRows = readSheetObjects_(ss.getSheetByName('projects'));
+  var projects = projectRows.map(projectToResponse_);
+  var archivedProjectIds = Object.create(null);
+  projects.forEach(function (project) {
+    if (project.archivedAt) archivedProjectIds[project.id] = true;
+  });
+
+  var activeQuotes = [];
+  var archiveProjectIds = Object.create(null);
+  var archivedPackageProjectIds = Object.create(null);
+  var vendorSummaries = Object.create(null);
+  readSheetObjects_(ss.getSheetByName('quotes')).forEach(function (quote) {
+    var projectId = String(quote.projectId || '');
+    var vendorId = String(quote.vendorId || '');
+    var isProjectArchived = Boolean(archivedProjectIds[projectId]);
+    var isQuoteArchived = Boolean(quote.archivedAt);
+
+    if (isProjectArchived || isQuoteArchived) archiveProjectIds[projectId] = true;
+    if (isQuoteArchived && !isProjectArchived) archivedPackageProjectIds[projectId] = true;
+    if (!isProjectArchived && !isQuoteArchived) activeQuotes.push(quoteToResponse_(quote));
+
+    if (!vendorSummaries[vendorId]) {
+      vendorSummaries[vendorId] = {
+        vendorId: vendorId,
+        approvedProjectIds: [],
+        approvedProjectIdsSeen: Object.create(null),
+        archivedUnchosenCount: 0,
+      };
+    }
+    var summary = vendorSummaries[vendorId];
+    if (quote.status === 'approved' && !summary.approvedProjectIdsSeen[projectId]) {
+      summary.approvedProjectIdsSeen[projectId] = true;
+      summary.approvedProjectIds.push(projectId);
+    }
+    if ((isProjectArchived || isQuoteArchived) && quote.status !== 'approved') {
+      summary.archivedUnchosenCount++;
+    }
+  });
+
+  var vendorHistorySummaries = Object.keys(vendorSummaries).map(function (vendorId) {
+    var summary = vendorSummaries[vendorId];
+    return {
+      vendorId: summary.vendorId,
+      approvedProjectIds: summary.approvedProjectIds,
+      archivedUnchosenCount: summary.archivedUnchosenCount,
+    };
+  });
+
   return {
     userProfile: userProfile,
     categories: readSheetObjects_(ss.getSheetByName('categories')).map(function (c) {
@@ -503,17 +677,7 @@ function buildBootstrap_(ss, userProfile) {
         createdAt: String(c.createdAt || ''),
       };
     }),
-    projects: readSheetObjects_(ss.getSheetByName('projects')).map(function (p) {
-      return {
-        id: String(p.id || ''),
-        name: String(p.name || '').trim(),
-        comparisonSheetUrl: String(p.comparisonSheetUrl || '').trim(),
-        createdAt: String(p.createdAt || ''),
-        createdBy: String(p.createdBy || ''),
-        archivedAt: p.archivedAt ? String(p.archivedAt) : null,
-        archivedBy: p.archivedBy ? String(p.archivedBy) : null,
-      };
-    }),
+    projects: projects,
     vendors: readSheetObjects_(ss.getSheetByName('vendors')).map(function (v) {
       return {
         id: String(v.id || ''),
@@ -526,24 +690,99 @@ function buildBootstrap_(ss, userProfile) {
         createdBy: String(v.createdBy || ''),
       };
     }),
-    quotes: readSheetObjects_(ss.getSheetByName('quotes')).map(function (q) {
-      return {
-        id: String(q.id || ''),
-        projectId: String(q.projectId || ''),
-        vendorId: String(q.vendorId || ''),
-        categoryId: String(q.categoryId || ''),
-        amount: q.amount === '' || q.amount === null || q.amount === undefined ? null : Number(q.amount),
-        status: String(q.status || 'submitted'),
-        notes: String(q.notes || ''),
-        originalQuoteUrl: String(q.originalQuoteUrl || ''),
-        approvedAt: q.approvedAt ? String(q.approvedAt) : null,
-        approvedBy: q.approvedBy ? String(q.approvedBy) : null,
-        archivedAt: q.archivedAt ? String(q.archivedAt) : null,
-        archivedBy: q.archivedBy ? String(q.archivedBy) : null,
-        createdAt: String(q.createdAt || ''),
-        createdBy: String(q.createdBy || ''),
-      };
-    }),
+    quotes: activeQuotes,
+    archivedProjectCount: Object.keys(archiveProjectIds).length,
+    archivedPackageProjectIds: Object.keys(archivedPackageProjectIds),
+    vendorHistorySummaries: vendorHistorySummaries,
+  };
+}
+
+function getCachedBootstrap_(ss, userProfile) {
+  var cache = CacheService.getScriptCache();
+  var cacheKey = 'bootstrap:v2';
+  var cached = cache.get(cacheKey);
+  if (cached) {
+    try {
+      var cachedBootstrap = JSON.parse(cached);
+      cachedBootstrap.userProfile = userProfile;
+      return cachedBootstrap;
+    } catch (error) {
+      console.error('Invalid bootstrap cache; rebuilding.', error);
+      cache.remove(cacheKey);
+    }
+  }
+
+  var bootstrap = buildBootstrap_(ss, userProfile);
+  var cacheableBootstrap = JSON.parse(JSON.stringify(bootstrap));
+  delete cacheableBootstrap.userProfile;
+  var serialized = JSON.stringify(cacheableBootstrap);
+  if (Utilities.newBlob(serialized).getBytes().length <= 95000) {
+    cache.put(cacheKey, serialized, 1800);
+  }
+  return bootstrap;
+}
+
+function buildHistoryData_(ss) {
+  var projectRows = readSheetObjects_(ss.getSheetByName('projects'));
+  var projectArchivedIds = Object.create(null);
+  projectRows.forEach(function (project) {
+    if (project.archivedAt) projectArchivedIds[String(project.id || '')] = true;
+  });
+
+  var quotes = readSheetObjects_(ss.getSheetByName('quotes'));
+  var historyProjectIds = Object.create(null);
+  Object.keys(projectArchivedIds).forEach(function (projectId) {
+    historyProjectIds[projectId] = true;
+  });
+  quotes.forEach(function (quote) {
+    if (quote.archivedAt) historyProjectIds[String(quote.projectId || '')] = true;
+  });
+
+  return {
+    projects: projectRows
+      .filter(function (project) {
+        return Boolean(historyProjectIds[String(project.id || '')]);
+      })
+      .map(projectToResponse_),
+    quotes: quotes
+      .filter(function (quote) {
+        var projectId = String(quote.projectId || '');
+        return Boolean(quote.archivedAt) || Boolean(projectArchivedIds[projectId]);
+      })
+      .map(quoteToResponse_),
+  };
+}
+
+function projectToResponse_(project) {
+  return {
+    id: String(project.id || ''),
+    name: String(project.name || '').trim(),
+    comparisonSheetUrl: String(project.comparisonSheetUrl || '').trim(),
+    createdAt: String(project.createdAt || ''),
+    createdBy: String(project.createdBy || ''),
+    archivedAt: project.archivedAt ? String(project.archivedAt) : null,
+    archivedBy: project.archivedBy ? String(project.archivedBy) : null,
+  };
+}
+
+function quoteToResponse_(quote) {
+  return {
+    id: String(quote.id || ''),
+    projectId: String(quote.projectId || ''),
+    vendorId: String(quote.vendorId || ''),
+    categoryId: String(quote.categoryId || ''),
+    amount: quote.amount === '' || quote.amount === null || quote.amount === undefined ? null : Number(quote.amount),
+    status: String(quote.status || 'submitted'),
+    notes: String(quote.notes || ''),
+    originalQuoteUrl: String(quote.originalQuoteUrl || ''),
+    approvedAt: quote.approvedAt ? String(quote.approvedAt) : null,
+    approvedBy: quote.approvedBy ? String(quote.approvedBy) : null,
+    archivedAt: quote.archivedAt ? String(quote.archivedAt) : null,
+    archivedBy: quote.archivedBy ? String(quote.archivedBy) : null,
+    vendorArchivedAt: quote.vendorArchivedAt ? String(quote.vendorArchivedAt) : null,
+    vendorArchivedBy: quote.vendorArchivedBy ? String(quote.vendorArchivedBy) : null,
+    createdAt: String(quote.createdAt || ''),
+    createdBy: String(quote.createdBy || ''),
   };
 }
 
@@ -560,13 +799,17 @@ function readSheetObjects_(sheet) {
       return cell === '' || cell === null || cell === undefined;
     });
     if (isEmpty) continue;
-    var obj = {};
-    for (var c = 0; c < headers.length; c++) {
-      obj[headers[c]] = row[c];
-    }
-    items.push(obj);
+    items.push(sheetRowToObject_(headers, row));
   }
   return items;
+}
+
+function sheetRowToObject_(headers, row) {
+  var obj = {};
+  for (var c = 0; c < headers.length; c++) {
+    obj[headers[c]] = row[c];
+  }
+  return obj;
 }
 
 function appendObject_(sheet, headers, obj) {
@@ -577,26 +820,61 @@ function appendObject_(sheet, headers, obj) {
 }
 
 function updateById_(sheet, headers, id, patch) {
+  return updateRows_(sheet, function (row) {
+    return String(row.id) === String(id) ? patch : null;
+  }) > 0;
+}
+
+function updateRows_(sheet, patchForRow) {
   var values = sheet.getDataRange().getValues();
-  if (values.length <= 1) return false;
-  var headerRow = values[0].map(function (h) {
-    return String(h).trim();
+  if (values.length <= 1) return 0;
+
+  var headers = values[0].map(function (header) {
+    return String(header).trim();
   });
-  var idCol = headerRow.indexOf('id');
-  if (idCol === -1) return false;
+  var changesByColumn = {};
+  var updatedRowCount = 0;
 
   for (var r = 1; r < values.length; r++) {
-    if (String(values[r][idCol]) === String(id)) {
-      Object.keys(patch).forEach(function (key) {
-        var col = headerRow.indexOf(key);
-        if (col !== -1) {
-          sheet.getRange(r + 1, col + 1).setValue(patch[key] !== undefined && patch[key] !== null ? patch[key] : '');
-        }
-      });
-      return true;
-    }
+    var patch = patchForRow(sheetRowToObject_(headers, values[r]));
+    if (!patch) continue;
+
+    var rowUpdated = false;
+    Object.keys(patch).forEach(function (key) {
+      var column = headers.indexOf(key);
+      if (column === -1) return;
+
+      var value = patch[key] === undefined || patch[key] === null ? '' : patch[key];
+      values[r][column] = value;
+      if (!changesByColumn[column]) changesByColumn[column] = [];
+      changesByColumn[column].push({ row: r, value: value });
+      rowUpdated = true;
+    });
+    if (rowUpdated) updatedRowCount++;
   }
-  return false;
+
+  Object.keys(changesByColumn).forEach(function (columnKey) {
+    var column = Number(columnKey);
+    var changes = changesByColumn[columnKey];
+    var runStart = changes[0].row;
+    var previousRow = runStart;
+    var runValues = [[changes[0].value]];
+
+    for (var i = 1; i < changes.length; i++) {
+      if (changes[i].row === previousRow + 1) {
+        runValues.push([changes[i].value]);
+      } else {
+        sheet.getRange(runStart + 1, column + 1, runValues.length, 1).setValues(runValues);
+        runStart = changes[i].row;
+        runValues = [[changes[i].value]];
+      }
+      previousRow = changes[i].row;
+    }
+
+    sheet.getRange(runStart + 1, column + 1, runValues.length, 1).setValues(runValues);
+  });
+
+  return updatedRowCount;
 }
 
 function deleteById_(sheet, id) {
@@ -617,20 +895,32 @@ function deleteById_(sheet, id) {
 }
 
 function deleteQuotesWhere_(sheet, predicate) {
-  var objects = readSheetObjects_(sheet);
-  var toDeleteIds = {};
-  objects.forEach(function (obj) {
-    if (predicate(obj)) toDeleteIds[String(obj.id)] = true;
-  });
   var values = sheet.getDataRange().getValues();
   if (values.length <= 1) return;
-  var idCol = values[0].map(function (h) {
-    return String(h).trim();
-  }).indexOf('id');
+  var headers = values[0].map(function (header) {
+    return String(header).trim();
+  });
+  var deleteStart = 0;
+  var deleteEnd = 0;
+
   for (var r = values.length - 1; r >= 1; r--) {
-    if (toDeleteIds[String(values[r][idCol])]) {
-      sheet.deleteRow(r + 1);
+    if (!predicate(sheetRowToObject_(headers, values[r]))) continue;
+
+    var sheetRow = r + 1;
+    if (deleteStart === 0) {
+      deleteStart = sheetRow;
+      deleteEnd = sheetRow;
+    } else if (sheetRow === deleteStart - 1) {
+      deleteStart = sheetRow;
+    } else {
+      sheet.deleteRows(deleteStart, deleteEnd - deleteStart + 1);
+      deleteStart = sheetRow;
+      deleteEnd = sheetRow;
     }
+  }
+
+  if (deleteStart > 0) {
+    sheet.deleteRows(deleteStart, deleteEnd - deleteStart + 1);
   }
 }
 

@@ -104,11 +104,7 @@ function AttachmentSourceField({
     <div>
       <div className="block text-sm font-semibold text-[#0a172e]">{label}</div>
       <p className="mt-0.5 text-xs text-[#272422]/65">{description}</p>
-      <div
-        className="mt-2 inline-flex rounded-lg border border-[#d6dae2] bg-[#f7f8fa] p-1"
-        role="group"
-        aria-label="Pilih cara melampirkan file"
-      >
+      <div className="mt-2 inline-flex rounded-lg border border-[#d6dae2] bg-[#f7f8fa] p-1" role="group" aria-label="Pilih cara melampirkan file">
         <button
           type="button"
           aria-pressed={mode === 'link'}
@@ -461,7 +457,7 @@ function ProjectDrawerForm({
       open={open}
       onClose={onClose}
       title={project ? 'Edit Proyek Ekspansi' : 'Tambah Proyek Ekspansi'}
-      subtitle="Daftarkan cabang klinik baru beserta tautan atau dokumen perbandingan penawaran."
+      subtitle="Daftarkan cabang klinik baru beserta tautan lembar perbandingan penawaran."
     >
       <form onSubmit={handleSubmit} className="space-y-5">
         <div>
@@ -516,9 +512,7 @@ function ProjectDrawerForm({
             disabled={saving}
             className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-[#033367] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#0a172e] disabled:opacity-60"
           >
-            {saving
-              ? attachmentMode === 'upload' ? 'Mengunggah & menyimpan...' : 'Menyimpan...'
-              : project ? 'Simpan Perubahan' : 'Simpan Proyek'}
+            {saving ? 'Menyimpan...' : project ? 'Simpan Perubahan' : 'Simpan Proyek'}
           </button>
         </div>
       </form>
@@ -1010,9 +1004,7 @@ function QuoteDrawerForm({
             disabled={saving}
             className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-[#033367] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#0a172e] disabled:opacity-60"
           >
-            {saving
-              ? attachmentMode === 'upload' ? 'Mengunggah & menyimpan...' : 'Menyimpan...'
-              : quote ? 'Simpan Perubahan' : 'Simpan Penawaran'}
+            {saving ? 'Menyimpan...' : quote ? 'Simpan Perubahan' : 'Simpan Penawaran'}
           </button>
         </div>
       </form>

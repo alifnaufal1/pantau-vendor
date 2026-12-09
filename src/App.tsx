@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   CheckCircle2,
@@ -12,10 +12,7 @@ import {
 } from 'lucide-react';
 import { SignInScreen, StatusGateScreen } from './components/AuthGateScreens';
 import { ConfirmModal } from './components/ConfirmModal';
-import { Drawers } from './components/Drawers';
-import { HistoryArchiveView } from './components/HistoryArchiveView';
 import { ProjectQuotesView } from './components/ProjectQuotesView';
-import { VendorsTableView } from './components/VendorsTableView';
 import { ApiError, procurementApi } from './lib/api';
 import { signInWithGoogle, signOutUser, subscribeToAuth } from './lib/firebase';
 import type {
@@ -23,8 +20,19 @@ import type {
   BootstrapData,
   ConfirmDialogState,
   DrawerState,
+  HistoryData,
   ToastMessage,
 } from './types/procurement';
+
+const Drawers = lazy(() =>
+  import('./components/Drawers').then((module) => ({ default: module.Drawers })),
+);
+const HistoryArchiveView = lazy(() =>
+  import('./components/HistoryArchiveView').then((module) => ({ default: module.HistoryArchiveView })),
+);
+const VendorsTableView = lazy(() =>
+  import('./components/VendorsTableView').then((module) => ({ default: module.VendorsTableView })),
+);
 
 type AuthGatePhase =
   | 'initializing'
@@ -50,7 +58,13 @@ export default function App() {
   const [signInError, setSignInError] = useState<string | null>(null);
 
   const [data, setData] = useState<BootstrapData | null>(null);
+  const [historyData, setHistoryData] = useState<HistoryData | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyLoadError, setHistoryLoadError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const historyRequestVersion = useRef(0);
+  const historyRequestInFlight = useRef(false);
+  const mutationRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('projects');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
@@ -66,17 +80,30 @@ export default function App() {
     }, 4200);
   }, []);
 
-  const loadBootstrap = useCallback(async (isInitial = false) => {
+  const invalidateHistoryRequest = useCallback(() => {
+    historyRequestVersion.current += 1;
+    historyRequestInFlight.current = false;
+    setHistoryLoading(false);
+  }, []);
+
+  const applyBootstrap = useCallback((bootstrap: BootstrapData) => {
+    invalidateHistoryRequest();
+    setData(bootstrap);
+    setHistoryData(null);
+    setHistoryLoadError(null);
+  }, [invalidateHistoryRequest]);
+
+  const loadBootstrap = useCallback(async (isInitial = false, forceRefresh = false, quiet = false) => {
     if (isInitial) {
       setGatePhase('verifying');
-    } else {
+    } else if (!quiet) {
       setRefreshing(true);
     }
     setGateMessage(undefined);
 
     try {
-      const bootstrap = await procurementApi.verifyAndBootstrap();
-      setData(bootstrap);
+      const bootstrap = await procurementApi.verifyAndBootstrap(forceRefresh);
+      applyBootstrap(bootstrap);
       setGatePhase('ready');
     } catch (err) {
       if (err instanceof ApiError) {
@@ -111,14 +138,65 @@ export default function App() {
         );
       }
     } finally {
-      setRefreshing(false);
+      if (!quiet) setRefreshing(false);
     }
-  }, [pushToast]);
+  }, [applyBootstrap, pushToast]);
+
+  const applyBootstrapUpdate = useCallback(
+    (update: (current: BootstrapData) => BootstrapData) => {
+      setData((current) => (current ? update(current) : current));
+    },
+    [],
+  );
+
+  const refreshAfterMutation = useCallback(() => {
+    if (mutationRefreshTimer.current !== null) {
+      clearTimeout(mutationRefreshTimer.current);
+    }
+    mutationRefreshTimer.current = setTimeout(() => {
+      mutationRefreshTimer.current = null;
+      void loadBootstrap(false, false, true);
+    }, 3000);
+  }, [loadBootstrap]);
+
+  const loadHistoryData = useCallback(async () => {
+    if (historyRequestInFlight.current) return;
+    historyRequestInFlight.current = true;
+    const requestVersion = ++historyRequestVersion.current;
+    setHistoryLoading(true);
+    setHistoryLoadError(null);
+    try {
+      const history = await procurementApi.getHistoryData();
+      if (requestVersion === historyRequestVersion.current) setHistoryData(history);
+    } catch (error) {
+      if (requestVersion === historyRequestVersion.current) {
+        setHistoryLoadError(
+          error instanceof Error ? error.message : 'Gagal memuat data arsip.',
+        );
+      }
+    } finally {
+      if (requestVersion === historyRequestVersion.current) {
+        historyRequestInFlight.current = false;
+        setHistoryLoading(false);
+      }
+    }
+  }, []);
+
+  const requestHistoryData = useCallback(() => {
+    void loadHistoryData();
+  }, [loadHistoryData]);
 
   useEffect(() => {
     const unsubscribe = subscribeToAuth((user) => {
       setFirebaseUser(user);
+      invalidateHistoryRequest();
+      setHistoryData(null);
+      setHistoryLoadError(null);
       if (!user) {
+        if (mutationRefreshTimer.current !== null) {
+          clearTimeout(mutationRefreshTimer.current);
+          mutationRefreshTimer.current = null;
+        }
         setData(null);
         setGatePhase('signed_out');
       } else {
@@ -126,7 +204,19 @@ export default function App() {
       }
     });
     return unsubscribe;
-  }, [loadBootstrap]);
+  }, [invalidateHistoryRequest, loadBootstrap]);
+
+  useEffect(() => {
+    if (
+      gatePhase === 'ready' &&
+      activeTab === 'history' &&
+      !historyData &&
+      !historyLoading &&
+      !historyLoadError
+    ) {
+      void loadHistoryData();
+    }
+  }, [activeTab, gatePhase, historyData, historyLoading, historyLoadError, loadHistoryData]);
 
   const handleGoogleSignIn = async () => {
     setSignInLoading(true);
@@ -145,8 +235,15 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    if (mutationRefreshTimer.current !== null) {
+      clearTimeout(mutationRefreshTimer.current);
+      mutationRefreshTimer.current = null;
+    }
     await signOutUser();
+    invalidateHistoryRequest();
     setData(null);
+    setHistoryData(null);
+    setHistoryLoadError(null);
     setDrawer({ type: 'closed' });
     setConfirmDialog(null);
     setGatePhase('signed_out');
@@ -197,10 +294,12 @@ export default function App() {
       }
     });
 
-    const archivedProjectCount = new Set([
-      ...data.projects.filter((project) => Boolean(project.archivedAt)).map((project) => project.id),
-      ...data.quotes.filter((q) => Boolean(q.archivedAt)).map((q) => q.projectId),
-    ]).size;
+    const archivedProjectCount =
+      data.archivedProjectCount ??
+      new Set([
+        ...data.projects.filter((project) => Boolean(project.archivedAt)).map((project) => project.id),
+        ...data.quotes.filter((q) => Boolean(q.archivedAt)).map((q) => q.projectId),
+      ]).size;
 
     return {
       vendorCount: data.vendors.length,
@@ -242,7 +341,7 @@ export default function App() {
         email={firebaseUser.email || ''}
         variant={gatePhase}
         message={gateMessage}
-        onRetry={() => void loadBootstrap(true)}
+        onRetry={() => void loadBootstrap(true, true)}
         onSignOut={() => void handleSignOut()}
         retrying={refreshing}
       />
@@ -257,15 +356,25 @@ export default function App() {
 
   const handleAddCategory = async (name: string) => {
     const res = await procurementApi.addCategory(name);
-    setData(res.bootstrap);
+    applyBootstrapUpdate((current) => ({
+      ...current,
+      categories: current.categories.some((category) => category.id === res.category.id)
+        ? current.categories
+        : [...current.categories, res.category],
+    }));
     pushToast(`Kategori "${res.category.name}" berhasil ditambahkan.`);
+    refreshAfterMutation();
   };
 
   const handleDeleteCategory = async (id: string) => {
-    const res = await procurementApi.deleteCategory(id);
-    setData(res.bootstrap);
+    await procurementApi.deleteCategory(id);
+    applyBootstrapUpdate((current) => ({
+      ...current,
+      categories: current.categories.filter((category) => category.id !== id),
+    }));
     if (selectedCategoryId === id) setSelectedCategoryId('all');
     pushToast('Kategori berhasil dihapus.');
+    refreshAfterMutation();
   };
 
   const handleSaveProject = async (input: {
@@ -283,9 +392,20 @@ export default function App() {
       });
       assertAttachmentUploaded(
         input.attachment,
-        res.bootstrap.projects.find((project) => project.id === input.id)?.comparisonSheetUrl,
+        res.project.comparisonSheetUrl,
       );
-      setData(res.bootstrap);
+      applyBootstrapUpdate((current) => ({
+        ...current,
+        projects: current.projects.map((project) =>
+          project.id === input.id
+            ? {
+                ...project,
+                name: input.name,
+                comparisonSheetUrl: res.project.comparisonSheetUrl,
+              }
+            : project,
+        ),
+      }));
       pushToast(`Proyek "${input.name}" berhasil diperbarui.`);
     } else {
       const res = await procurementApi.addProject({
@@ -294,9 +414,13 @@ export default function App() {
         attachment: input.attachment,
       });
       assertAttachmentUploaded(input.attachment, res.project.comparisonSheetUrl);
-      setData(res.bootstrap);
+      applyBootstrapUpdate((current) => ({
+        ...current,
+        projects: [...current.projects, res.project],
+      }));
       pushToast(`Proyek "${res.project.name}" berhasil ditambahkan.`);
     }
+    refreshAfterMutation();
   };
 
   const handleSaveVendor = async (input: {
@@ -309,7 +433,7 @@ export default function App() {
     chatContact: string;
   }) => {
     if (input.id) {
-      const res = await procurementApi.updateVendor({
+      await procurementApi.updateVendor({
         id: input.id,
         name: input.name,
         categoryId: input.categoryId,
@@ -318,7 +442,21 @@ export default function App() {
         description: input.description,
         chatContact: input.chatContact,
       });
-      setData(res.bootstrap);
+      applyBootstrapUpdate((current) => ({
+        ...current,
+        vendors: current.vendors.map((vendor) =>
+          vendor.id === input.id
+            ? {
+                ...vendor,
+                name: input.name,
+                categoryId: input.categoryId || vendor.categoryId,
+                pic: input.pic,
+                description: input.description,
+                chatContact: input.chatContact,
+              }
+            : vendor,
+        ),
+      }));
       pushToast(`Data vendor "${input.name}" berhasil diperbarui.`);
     } else {
       const res = await procurementApi.addVendor({
@@ -329,15 +467,27 @@ export default function App() {
         description: input.description,
         chatContact: input.chatContact,
       });
-      setData(res.bootstrap);
+      applyBootstrapUpdate((current) => ({
+        ...current,
+        vendors: [...current.vendors, res.vendor],
+      }));
       pushToast(`Vendor "${res.vendor.name}" berhasil didaftarkan.`);
     }
+    refreshAfterMutation();
   };
 
   const handleDeleteVendor = async (vendorId: string) => {
-    const res = await procurementApi.deleteVendor(vendorId);
-    setData(res.bootstrap);
+    await procurementApi.deleteVendor(vendorId);
+    applyBootstrapUpdate((current) => ({
+      ...current,
+      vendors: current.vendors.filter((vendor) => vendor.id !== vendorId),
+      quotes: current.quotes.filter((quote) => quote.vendorId !== vendorId),
+      vendorHistorySummaries: current.vendorHistorySummaries?.filter(
+        (summary) => summary.vendorId !== vendorId,
+      ),
+    }));
     pushToast('Vendor berhasil dihapus.');
+    refreshAfterMutation();
   };
 
   const handleSaveQuote = async (input: {
@@ -361,9 +511,14 @@ export default function App() {
       });
       assertAttachmentUploaded(
         input.attachment,
-        res.bootstrap.quotes.find((quote) => quote.id === input.id)?.originalQuoteUrl,
+        res.quote.originalQuoteUrl,
       );
-      setData(res.bootstrap);
+      applyBootstrapUpdate((current) => ({
+        ...current,
+        quotes: current.quotes.map((quote) =>
+          quote.id === input.id ? { ...quote, ...res.quote } : quote,
+        ),
+      }));
       pushToast('Penawaran berhasil diperbarui.');
     } else {
       const res = await procurementApi.addQuote({
@@ -376,51 +531,205 @@ export default function App() {
         attachment: input.attachment,
       });
       assertAttachmentUploaded(input.attachment, res.quote.originalQuoteUrl);
-      setData(res.bootstrap);
+      applyBootstrapUpdate((current) => ({
+        ...current,
+        quotes: [...current.quotes, res.quote],
+      }));
       pushToast('Penawaran vendor berhasil ditambahkan.');
     }
+    refreshAfterMutation();
   };
 
   const handleDeleteQuote = async (quoteId: string) => {
-    const res = await procurementApi.deleteQuote(quoteId);
-    setData(res.bootstrap);
+    await procurementApi.deleteQuote(quoteId);
+    applyBootstrapUpdate((current) => ({
+      ...current,
+      quotes: current.quotes.filter((quote) => quote.id !== quoteId),
+    }));
     pushToast('Penawaran berhasil dihapus.');
+    refreshAfterMutation();
   };
 
   const handleApproveQuote = async (quoteId: string) => {
     const res = await procurementApi.approveQuote(quoteId);
-    setData(res.bootstrap);
+    applyBootstrapUpdate((current) => ({
+      ...current,
+      quotes: current.quotes.map((quote) => {
+        if (quote.projectId !== res.projectId || quote.categoryId !== res.categoryId || quote.archivedAt) {
+          return quote;
+        }
+        return quote.id === res.quoteId
+          ? {
+              ...quote,
+              status: 'approved',
+              approvedAt: res.approvedAt,
+              approvedBy: res.approvedBy,
+            }
+          : { ...quote, status: 'rejected', approvedAt: null, approvedBy: null };
+      }),
+    }));
     pushToast('Penawaran telah disetujui (ACC).');
+    refreshAfterMutation();
   };
 
   const handleCancelApproval = async (projectId: string, categoryId: string) => {
-    const res = await procurementApi.cancelApproval(projectId, categoryId);
-    setData(res.bootstrap);
+    await procurementApi.cancelApproval(projectId, categoryId);
+    applyBootstrapUpdate((current) => ({
+      ...current,
+      quotes: current.quotes.map((quote) =>
+        quote.projectId === projectId &&
+        quote.categoryId === categoryId &&
+        (quote.status === 'approved' || quote.status === 'rejected')
+          ? { ...quote, status: 'submitted', approvedAt: null, approvedBy: null }
+          : quote,
+      ),
+    }));
     pushToast('Persetujuan paket berhasil dibatalkan.', 'info');
+    refreshAfterMutation();
   };
 
   const handleArchivePackage = async (projectId: string, categoryId: string) => {
     const res = await procurementApi.archivePackage(projectId, categoryId);
-    setData(res.bootstrap);
+    const project = projects.find((item) => item.id === projectId);
+    const archivedQuotes = quotes
+      .filter((quote) => quote.projectId === projectId && quote.categoryId === categoryId)
+      .map((quote) => ({
+        ...quote,
+        archivedAt: res.archivedAt,
+        archivedBy: res.archivedBy,
+      }));
+    applyBootstrapUpdate((current) => ({
+      ...current,
+      quotes: current.quotes.filter(
+        (quote) => quote.projectId !== projectId || quote.categoryId !== categoryId,
+      ),
+    }));
+    setHistoryData((current) => {
+      if (!current) return current;
+      const historyQuotes = new Map(
+        [
+          ...current.quotes.filter(
+            (quote) => quote.projectId !== projectId || quote.categoryId !== categoryId,
+          ),
+          ...archivedQuotes,
+        ].map((quote) => [quote.id, quote]),
+      );
+      return {
+        projects:
+          current.projects.some((item) => item.id === projectId) || !project
+            ? current.projects
+            : [...current.projects, project],
+        quotes: [...historyQuotes.values()],
+      };
+    });
     pushToast('Paket pekerjaan berhasil diarsipkan ke History.');
+    refreshAfterMutation();
   };
 
   const handleUnarchivePackage = async (projectId: string, categoryId: string) => {
-    const res = await procurementApi.unarchivePackage(projectId, categoryId);
-    setData(res.bootstrap);
+    await procurementApi.unarchivePackage(projectId, categoryId);
     pushToast('Paket dikembalikan ke daftar proyek aktif.', 'info');
+    refreshAfterMutation();
+  };
+
+  const handleArchiveVendorQuote = async (quoteId: string) => {
+    const res = await procurementApi.archiveVendorQuote(quoteId);
+    applyBootstrapUpdate((current) => ({
+      ...current,
+      quotes: current.quotes.map((quote) =>
+        quote.id === quoteId ? { ...quote, ...res.quote } : quote,
+      ),
+    }));
+    pushToast('Vendor diarsipkan di Per Proyek dan tidak dimasukkan ke History.');
+    refreshAfterMutation();
+  };
+
+  const handleUnarchiveVendorQuote = async (quoteId: string) => {
+    const res = await procurementApi.unarchiveVendorQuote(quoteId);
+    applyBootstrapUpdate((current) => ({
+      ...current,
+      quotes: current.quotes.map((quote) =>
+        quote.id === quoteId ? { ...quote, ...res.quote } : quote,
+      ),
+    }));
+    pushToast('Vendor dikembalikan ke daftar penawaran aktif.', 'info');
+    refreshAfterMutation();
   };
 
   const handleArchiveProject = async (projectId: string) => {
     const res = await procurementApi.archiveProject(projectId);
-    setData(res.bootstrap);
+    applyBootstrapUpdate((current) => ({
+      ...current,
+      projects: current.projects.map((project) =>
+        project.id === projectId
+          ? { ...project, archivedAt: res.archivedAt, archivedBy: res.archivedBy }
+          : project,
+      ),
+    }));
+    const archivedProject = projects.find((project) => project.id === projectId);
+    if (archivedProject) {
+    setHistoryData((current) => {
+      if (!current) return current;
+      const projectQuotes = new Map(
+        [
+          ...current.quotes.filter((quote) => quote.projectId === projectId),
+          ...quotes.filter((quote) => quote.projectId === projectId),
+        ].map((quote) => [quote.id, quote]),
+      );
+      return {
+        projects: [
+          ...current.projects.filter((project) => project.id !== projectId),
+          { ...archivedProject, archivedAt: res.archivedAt, archivedBy: res.archivedBy },
+        ],
+        quotes: [
+          ...current.quotes.filter((quote) => quote.projectId !== projectId),
+          ...projectQuotes.values(),
+        ],
+      };
+    });
+    }
     pushToast('Proyek berhasil diarsipkan ke History.');
+    refreshAfterMutation();
   };
 
   const handleUnarchiveProject = async (projectId: string) => {
-    const res = await procurementApi.unarchiveProject(projectId);
-    setData(res.bootstrap);
+    await procurementApi.unarchiveProject(projectId);
+    const projectQuotes = historyData?.quotes.filter(
+      (quote) => quote.projectId === projectId && !quote.archivedAt,
+    ) ?? [];
+    applyBootstrapUpdate((current) => ({
+      ...current,
+      projects: current.projects.map((project) =>
+        project.id === projectId ? { ...project, archivedAt: null, archivedBy: null } : project,
+      ),
+      quotes: [
+        ...current.quotes.filter((quote) => quote.projectId !== projectId),
+        ...(historyData
+          ? projectQuotes
+          : current.quotes.filter(
+              (quote) => quote.projectId === projectId && !quote.archivedAt,
+            )),
+      ],
+    }));
+    setHistoryData((current) => {
+      if (!current) return current;
+      const quotes = current.quotes.filter(
+        (quote) => quote.projectId !== projectId || Boolean(quote.archivedAt),
+      );
+      const projectStillHasHistory = quotes.some((quote) => quote.projectId === projectId);
+      return {
+        projects: current.projects
+          .map((project) =>
+            project.id === projectId
+              ? { ...project, archivedAt: null, archivedBy: null }
+              : project,
+          )
+          .filter((project) => project.id !== projectId || projectStillHasHistory),
+        quotes,
+      };
+    });
     pushToast('Proyek dikembalikan ke daftar proyek aktif.', 'info');
+    refreshAfterMutation();
   };
 
   return (
@@ -509,7 +818,13 @@ export default function App() {
             <button
               type="button"
               disabled={refreshing}
-              onClick={() => void loadBootstrap(false)}
+              onClick={() => {
+                if (mutationRefreshTimer.current !== null) {
+                  clearTimeout(mutationRefreshTimer.current);
+                  mutationRefreshTimer.current = null;
+                }
+                void loadBootstrap(false, true);
+              }}
               className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-[#d6dae2] bg-white px-3.5 text-xs font-semibold text-[#272422]/80 transition-colors hover:bg-[#f7f8fa] disabled:opacity-50 whitespace-nowrap"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
@@ -625,11 +940,16 @@ export default function App() {
         {activeTab === 'projects' && (
           <ProjectQuotesView
             role={userProfile.role}
-            projects={activeProjects}
+            projects={projects}
             categories={categories}
             vendors={vendors}
             quotes={quotes}
+            historyQuotes={historyData?.quotes ?? null}
+            historyLoading={historyLoading}
+            historyLoadError={historyLoadError}
+            archivedPackageProjectIds={data.archivedPackageProjectIds ?? []}
             selectedCategoryId={selectedCategoryId}
+            onLoadHistoryData={requestHistoryData}
             onAddProject={() => setDrawer({ type: 'project' })}
             onEditProject={(project) => setDrawer({ type: 'project', project })}
             onAddQuoteForProject={(projectId) =>
@@ -640,53 +960,81 @@ export default function App() {
             onApproveQuote={handleApproveQuote}
             onCancelApproval={handleCancelApproval}
             onArchivePackage={handleArchivePackage}
+            onArchiveVendorQuote={handleArchiveVendorQuote}
+            onUnarchiveVendorQuote={handleUnarchiveVendorQuote}
             onArchiveProject={handleArchiveProject}
+            onUnarchiveProject={handleUnarchiveProject}
             onRequestConfirm={setConfirmDialog}
           />
         )}
 
         {activeTab === 'vendors' && (
-          <VendorsTableView
-            vendors={vendors}
-            categories={categories}
-            projects={projects}
-            quotes={quotes}
-            selectedCategoryId={selectedCategoryId}
-            onAddVendor={() => setDrawer({ type: 'vendor' })}
-            onEditVendor={(vendor) => setDrawer({ type: 'vendor', vendor })}
-            onDeleteVendor={handleDeleteVendor}
-            onRequestConfirm={setConfirmDialog}
-          />
+          <Suspense fallback={<ViewLoading label="Memuat daftar vendor..." />}>
+            <VendorsTableView
+              vendors={vendors}
+              categories={categories}
+              projects={projects}
+              quotes={quotes}
+              vendorHistorySummaries={data.vendorHistorySummaries}
+              selectedCategoryId={selectedCategoryId}
+              onAddVendor={() => setDrawer({ type: 'vendor' })}
+              onEditVendor={(vendor) => setDrawer({ type: 'vendor', vendor })}
+              onDeleteVendor={handleDeleteVendor}
+              onRequestConfirm={setConfirmDialog}
+            />
+          </Suspense>
         )}
 
-        {activeTab === 'history' && (
-          <HistoryArchiveView
-            role={userProfile.role}
-            projects={projects}
-            categories={categories}
-            vendors={vendors}
-            quotes={quotes}
-            selectedCategoryId={selectedCategoryId}
-            onUnarchivePackage={handleUnarchivePackage}
-            onUnarchiveProject={handleUnarchiveProject}
-            onRequestConfirm={setConfirmDialog}
-          />
-        )}
+        {activeTab === 'history' &&
+          (historyLoading ? (
+            <div className="rounded-xl border border-[#e6e8ec] bg-white px-6 py-10 text-center text-sm text-[#272422]/70">
+              Memuat riwayat arsip...
+            </div>
+          ) : historyLoadError ? (
+            <div className="rounded-xl border border-red-200 bg-white px-6 py-8 text-center">
+              <p role="alert" className="text-sm text-red-700">{historyLoadError}</p>
+              <button
+                type="button"
+                onClick={() => setHistoryLoadError(null)}
+                className="mt-3 min-h-[40px] rounded-lg bg-[#033367] px-4 text-sm font-semibold text-white hover:bg-[#0a172e]"
+              >
+                Coba Lagi
+              </button>
+            </div>
+          ) : historyData ? (
+            <Suspense fallback={<ViewLoading label="Menyiapkan riwayat..." />}>
+              <HistoryArchiveView
+                role={userProfile.role}
+                projects={historyData.projects}
+                categories={categories}
+                vendors={vendors}
+                quotes={historyData.quotes}
+                selectedCategoryId={selectedCategoryId}
+                onUnarchivePackage={handleUnarchivePackage}
+                onUnarchiveProject={handleUnarchiveProject}
+                onRequestConfirm={setConfirmDialog}
+              />
+            </Suspense>
+          ) : null)}
       </main>
 
-      <Drawers
-        drawer={drawer}
-        onClose={() => setDrawer({ type: 'closed' })}
-        categories={categories}
-        projects={activeProjects}
-        vendors={vendors}
-        onAddCategory={handleAddCategory}
-        onDeleteCategory={handleDeleteCategory}
-        onSaveProject={handleSaveProject}
-        onSaveVendor={handleSaveVendor}
-        onSaveQuote={handleSaveQuote}
-        onRequestConfirm={setConfirmDialog}
-      />
+      {drawer.type !== 'closed' && (
+        <Suspense fallback={<DrawerLoading />}>
+          <Drawers
+            drawer={drawer}
+            onClose={() => setDrawer({ type: 'closed' })}
+            categories={categories}
+            projects={activeProjects}
+            vendors={vendors}
+            onAddCategory={handleAddCategory}
+            onDeleteCategory={handleDeleteCategory}
+            onSaveProject={handleSaveProject}
+            onSaveVendor={handleSaveVendor}
+            onSaveQuote={handleSaveQuote}
+            onRequestConfirm={setConfirmDialog}
+          />
+        </Suspense>
+      )}
 
       <ConfirmModal
         dialog={confirmDialog}
@@ -724,6 +1072,27 @@ export default function App() {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+function ViewLoading({ label }: { label: string }) {
+  return (
+    <div role="status" className="rounded-xl border border-[#e6e8ec] bg-white px-6 py-10 text-center text-sm text-[#272422]/70">
+      {label}
+    </div>
+  );
+}
+
+function DrawerLoading() {
+  return (
+    <div
+      role="status"
+      className="fixed inset-0 z-[60] grid place-items-center bg-[#0a172e]/30 px-4"
+    >
+      <div className="rounded-xl bg-white px-5 py-4 text-sm font-medium text-[#272422] shadow-lg">
+        Membuka formulir...
+      </div>
     </div>
   );
 }

@@ -13,9 +13,15 @@ Dokumen ini ditujukan bagi pengelola sistem (tidak ditampilkan kepada pengguna a
    - `categories` (`id`, `name`, `createdAt`)
    - `projects` (`id`, `name`, `comparisonSheetUrl`, `createdAt`, `createdBy`, `archivedAt`, `archivedBy`)
    - `vendors` (`id`, `name`, `categoryId`, `pic`, `description`, `chatContact`, `createdAt`, `createdBy`)
-   - `quotes` (`id`, `projectId`, `vendorId`, `categoryId`, `amount`, `status`, `notes`, `originalQuoteUrl`, `approvedAt`, `approvedBy`, `archivedAt`, `archivedBy`, `createdAt`, `createdBy`)
+   - `quotes` (`id`, `projectId`, `vendorId`, `categoryId`, `amount`, `status`, `notes`, `originalQuoteUrl`, `approvedAt`, `approvedBy`, `archivedAt`, `archivedBy`, `createdAt`, `createdBy`, `vendorArchivedAt`, `vendorArchivedBy`)
 
-Requester dapat mengarsipkan proyek dari daftar proyek aktif. Proyek beserta penawarannya muncul di tab **History** tanpa menghapus data, dan dapat dikembalikan ke daftar aktif. Saat memasang pembaruan, jalankan `setupSpreadsheet` agar kolom arsip ditambahkan ke sheet `projects`, lalu deploy versi baru Web App.
+Semua pengguna terdaftar dapat mengarsipkan proyek atau paket. Arsip proyek dan paket tercatat di tab **History**; arsip per vendor tetap di daftar proyek, bersifat hanya lihat, dan tidak masuk ke History. Proyek dan paket dapat dikembalikan dari History sesuai izin yang ditetapkan pada aplikasi. Riwayat dimuat saat diperlukan. Kolom schema yang belum ada akan ditambahkan otomatis pada request pertama setelah pembaruan Apps Script.
+
+`setupSpreadsheet` perlu dijalankan saat setup awal. Pemeriksaan migrasi struktur dijalankan sekali per versi schema, bukan pada setiap request, agar proses login dan operasi data tetap ringan.
+
+Data bootstrap memakai cache bersama selama maksimal 30 menit. Perubahan melalui aplikasi mengosongkan cache; perubahan yang dilakukan langsung di Spreadsheet dapat dimuat dengan tombol **Segarkan**. Operasi simpan mengirim respons ringkas, lalu aplikasi menyegarkan tampilan tanpa menahan formulir tetap terbuka.
+
+Untuk merilis optimasi respons ringkas, deploy pembaruan Apps Script terlebih dahulu, lalu deploy frontend. Apps Script tetap mengirim format lama ke frontend versi lama selama proses pembaruan.
 
 Upload lampiran proyek dan penawaran disimpan ke folder Drive yang ditetapkan pada konstanta `DRIVE_UPLOAD_FOLDER_ID` di `Code.gs`. Batas ukuran adalah 3 MB per file; format yang didukung: PDF, DOC/DOCX, XLS/XLSX, CSV, JPG, dan PNG. Pastikan folder tujuan dibagikan kepada tim yang perlu membuka file; file mengikuti izin folder tersebut. Setelah mengganti kode Apps Script, buat deployment versi baru Web App agar upload tersedia.
 
