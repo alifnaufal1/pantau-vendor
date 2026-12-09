@@ -632,9 +632,9 @@ export function ProjectQuotesView({
                             )}
                           </div>
 
-                          {!project.archivedAt && !pkg.archivedAt && pkg.approvedQuote && (
+                          {!project.archivedAt && !pkg.archivedAt && (
                             <div className="flex flex-wrap items-center gap-2">
-                              {isApprover && (
+                              {isApprover && pkg.approvedQuote && (
                                 <button
                                   type="button"
                                   onClick={() =>
