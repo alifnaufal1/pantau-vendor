@@ -16,6 +16,7 @@ const FIREBASE_JWKS = createRemoteJWKSet(
 
 const ALLOWED_ACTIONS = new Set([
   'verifyAndBootstrap',
+  'getHistoryData',
   'addCategory',
   'deleteCategory',
   'addProject',
@@ -30,6 +31,8 @@ const ALLOWED_ACTIONS = new Set([
   'cancelApproval',
   'archivePackage',
   'unarchivePackage',
+  'archiveVendorQuote',
+  'unarchiveVendorQuote',
   'archiveProject',
   'unarchiveProject',
 ]);

@@ -62,14 +62,24 @@ export function HistoryArchiveView({
     return map;
   }, [vendors]);
 
+  const quotesByProject = useMemo(() => {
+    const map = new Map<string, Quote[]>();
+    quotes.forEach((quote) => {
+      const projectQuotes = map.get(quote.projectId) ?? [];
+      projectQuotes.push(quote);
+      map.set(quote.projectId, projectQuotes);
+    });
+    return map;
+  }, [quotes]);
+
   const archivedProjects = useMemo(() => {
     return projects
       .map((project) => {
         const isProjectArchived = Boolean(project.archivedAt);
-        const projQuotes = quotes.filter(
-          (quote) =>
-            quote.projectId === project.id && (isProjectArchived || Boolean(quote.archivedAt)),
-        );
+        const projectQuotes = quotesByProject.get(project.id) ?? [];
+        const projQuotes = isProjectArchived
+          ? projectQuotes
+          : projectQuotes.filter((quote) => Boolean(quote.archivedAt));
         if (!isProjectArchived && projQuotes.length === 0) return null;
 
         const packageMap = new Map<string, Quote[]>();
@@ -120,7 +130,7 @@ export function HistoryArchiveView({
         };
       })
       .filter((item): item is NonNullable<typeof item> => item !== null);
-  }, [projects, quotes, selectedCategoryId, categoryMap]);
+  }, [projects, quotesByProject, selectedCategoryId, categoryMap]);
 
   const searchableArchived = useMemo(() => {
     const q = projectSearch.trim().toLowerCase();
@@ -150,7 +160,7 @@ export function HistoryArchiveView({
       <div className="rounded-2xl border border-dashed border-[#d6dae2] bg-white px-6 py-14 text-center">
         <h3 className="text-base font-bold text-[#0a172e]">Belum Ada Riwayat Arsip</h3>
         <p className="mx-auto mt-1.5 max-w-md text-sm text-[#272422]/70">
-          Proyek yang diarsipkan Requester dan paket yang diarsipkan Approver akan tersimpan di sini sebagai dokumentasi historis.
+          Proyek dan paket yang diarsipkan pengguna akan tersimpan di sini sebagai dokumentasi historis. Arsip vendor individual tetap berada di Per Proyek.
         </p>
       </div>
     );
@@ -235,7 +245,7 @@ export function HistoryArchiveView({
       </div>
 
       <p className="text-xs leading-relaxed text-[#272422]/70">
-        Proyek yang diarsipkan dapat dikembalikan ke daftar aktif. Arsip paket pekerjaan oleh Approver tetap ditampilkan bersama riwayat vendor dan dokumen pembanding.
+        Proyek dan paket yang diarsipkan dapat dikembalikan sesuai izin pengguna. Arsip vendor individual tidak ditampilkan di History.
       </p>
 
       {visibleArchived.length === 0 ? (

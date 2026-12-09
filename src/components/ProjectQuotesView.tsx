@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   Check,
@@ -34,6 +34,10 @@ interface ProjectQuotesViewProps {
   categories: Category[];
   vendors: Vendor[];
   quotes: Quote[];
+  historyQuotes: Quote[] | null;
+  historyLoading: boolean;
+  historyLoadError: string | null;
+  archivedPackageProjectIds: string[];
   selectedCategoryId: string;
   onAddProject: () => void;
   onEditProject: (project: Project) => void;
@@ -43,7 +47,11 @@ interface ProjectQuotesViewProps {
   onApproveQuote: (quoteId: string) => Promise<void>;
   onCancelApproval: (projectId: string, categoryId: string) => Promise<void>;
   onArchivePackage: (projectId: string, categoryId: string) => Promise<void>;
+  onArchiveVendorQuote: (quoteId: string) => Promise<void>;
+  onUnarchiveVendorQuote: (quoteId: string) => Promise<void>;
   onArchiveProject: (projectId: string) => Promise<void>;
+  onUnarchiveProject: (projectId: string) => Promise<void>;
+  onLoadHistoryData: () => void;
   onRequestConfirm: (dialog: ConfirmDialogState) => void;
 }
 
@@ -53,6 +61,10 @@ export function ProjectQuotesView({
   categories,
   vendors,
   quotes,
+  historyQuotes,
+  historyLoading,
+  historyLoadError,
+  archivedPackageProjectIds,
   selectedCategoryId,
   onAddProject,
   onEditProject,
@@ -62,7 +74,11 @@ export function ProjectQuotesView({
   onApproveQuote,
   onCancelApproval,
   onArchivePackage,
+  onArchiveVendorQuote,
+  onUnarchiveVendorQuote,
   onArchiveProject,
+  onUnarchiveProject,
+  onLoadHistoryData,
   onRequestConfirm,
 }: ProjectQuotesViewProps) {
   const [filterOpen, setFilterOpen] = useState(false);
@@ -87,12 +103,37 @@ export function ProjectQuotesView({
 
   const activeQuotes = useMemo(() => quotes.filter((q) => !q.archivedAt), [quotes]);
 
+  const activeQuotesByProject = useMemo(() => {
+    const map = new Map<string, Quote[]>();
+    activeQuotes.forEach((quote) => {
+      const projectQuotes = map.get(quote.projectId) ?? [];
+      projectQuotes.push(quote);
+      map.set(quote.projectId, projectQuotes);
+    });
+    return map;
+  }, [activeQuotes]);
+
+  const historyQuotesByProject = useMemo(() => {
+    const map = new Map<string, Quote[]>();
+    historyQuotes?.forEach((quote) => {
+      const projectQuotes = map.get(quote.projectId) ?? [];
+      projectQuotes.push(quote);
+      map.set(quote.projectId, projectQuotes);
+    });
+    return map;
+  }, [historyQuotes]);
+
   const projectSummaries = useMemo(() => {
     return projects.map((project) => {
-      const projectActiveQuotes = activeQuotes.filter((q) => q.projectId === project.id);
+      const projectQuotes = project.archivedAt
+        ? historyQuotesByProject.get(project.id) ?? []
+        : [
+            ...(activeQuotesByProject.get(project.id) ?? []),
+            ...(historyQuotesByProject.get(project.id) ?? []),
+          ];
       const packageMap = new Map<string, Quote[]>();
 
-      projectActiveQuotes.forEach((q) => {
+      projectQuotes.forEach((q) => {
         if (selectedCategoryId !== 'all' && q.categoryId !== selectedCategoryId) {
           return;
         }
@@ -112,7 +153,13 @@ export function ProjectQuotesView({
         });
 
         const numericAmounts = sortedQuotes
-          .filter((q) => q.amount !== null && q.amount > 0 && q.status !== 'rejected')
+          .filter(
+            (q) =>
+              q.amount !== null &&
+              q.amount > 0 &&
+              q.status !== 'rejected' &&
+              !q.vendorArchivedAt,
+          )
           .map((q) => q.amount as number);
         const lowestAmount = numericAmounts.length > 1 ? Math.min(...numericAmounts) : null;
         const approvedQuote = sortedQuotes.find((q) => q.status === 'approved') ?? null;
@@ -123,14 +170,15 @@ export function ProjectQuotesView({
           quotes: sortedQuotes,
           lowestAmount,
           approvedQuote,
+          archivedAt: sortedQuotes.find((quote) => quote.archivedAt)?.archivedAt ?? null,
         };
       });
 
       packages.sort((a, b) => a.categoryName.localeCompare(b.categoryName, 'id'));
 
-      const totalPackages = new Set(projectActiveQuotes.map((q) => q.categoryId)).size;
+      const totalPackages = new Set(projectQuotes.map((q) => q.categoryId)).size;
       const approvedPackages = new Set(
-        projectActiveQuotes.filter((q) => q.status === 'approved').map((q) => q.categoryId),
+        projectQuotes.filter((q) => q.status === 'approved').map((q) => q.categoryId),
       ).size;
 
       return {
@@ -140,7 +188,31 @@ export function ProjectQuotesView({
         approvedPackages,
       };
     });
-  }, [projects, activeQuotes, selectedCategoryId, categoryMap]);
+  }, [projects, activeQuotesByProject, historyQuotesByProject, selectedCategoryId, categoryMap]);
+
+  useEffect(() => {
+    const hasExpandedProjectWithHistory = projects.some(
+      (project) =>
+        expandedProjectIds.has(project.id) &&
+        (Boolean(project.archivedAt) || archivedPackageProjectIds.includes(project.id)),
+    );
+    if (
+      hasExpandedProjectWithHistory &&
+      !historyQuotes &&
+      !historyLoading &&
+      !historyLoadError
+    ) {
+      onLoadHistoryData();
+    }
+  }, [
+    expandedProjectIds,
+    historyLoadError,
+    historyLoading,
+    historyQuotes,
+    onLoadHistoryData,
+    projects,
+    archivedPackageProjectIds,
+  ]);
 
   const searchableFilterProjects = useMemo(() => {
     const q = filterProjectSearch.trim().toLowerCase();
@@ -151,10 +223,23 @@ export function ProjectQuotesView({
   const visibleProjects = useMemo(() => {
     return projectSummaries.filter((item) => {
       if (hiddenProjectIds.has(item.project.id)) return false;
-      if (selectedCategoryId !== 'all' && item.packages.length === 0) return false;
+      if (
+        selectedCategoryId !== 'all' &&
+        item.packages.length === 0 &&
+        !item.project.archivedAt &&
+        (historyQuotes || !archivedPackageProjectIds.includes(item.project.id))
+      ) {
+        return false;
+      }
       return true;
     });
-  }, [projectSummaries, hiddenProjectIds, selectedCategoryId]);
+  }, [
+    projectSummaries,
+    hiddenProjectIds,
+    selectedCategoryId,
+    historyQuotes,
+    archivedPackageProjectIds,
+  ]);
 
   const searchedProjects = useMemo(() => {
     const q = projectSearch.trim().toLowerCase();
@@ -278,9 +363,11 @@ export function ProjectQuotesView({
       </div>
 
       <p className="text-xs leading-relaxed text-[#272422]/70">
+        Proyek arsip tetap ditampilkan dalam mode hanya lihat dan dapat dikembalikan ke daftar aktif.
         {isApprover
-          ? 'Buka proyek untuk melihat penawaran. Approver dapat menyetujui vendor dengan ACC dan mengarsipkan paket yang sudah final.'
-          : 'Buka proyek untuk melihat penawaran. Persetujuan dan pengarsipan dilakukan oleh Approver.'}
+          ? ' Approver dapat menyetujui penawaran dengan ACC.'
+          : ' Persetujuan penawaran dilakukan oleh Approver.'}
+        {' '}Semua pengguna dapat mengarsipkan proyek, paket, atau vendor.
       </p>
 
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -358,6 +445,11 @@ export function ProjectQuotesView({
                       <span className="text-xs text-[#272422]/65 tabular-nums">
                         {totalPackages} paket · {approvedPackages} disetujui
                       </span>
+                      {project.archivedAt && (
+                        <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                          Sudah diarsip · hanya lihat · {formatShortDateId(project.archivedAt)}
+                        </span>
+                      )}
                     </div>
                     {totalPackages > 0 && (
                       <div className="flex items-center gap-2.5">
@@ -388,56 +480,131 @@ export function ProjectQuotesView({
                         <ExternalLink className="h-3.5 w-3.5" />
                       </a>
                     )}
-                    <button
-                      type="button"
-                      aria-label={`Edit proyek ${project.name}`}
-                      title="Edit proyek"
-                      onClick={() => onEditProject(project)}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#d6dae2] bg-white px-2 text-xs font-semibold text-[#272422] transition-colors hover:bg-[#f7f8fa] whitespace-nowrap sm:px-3"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline">Edit Proyek</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Tambah penawaran untuk ${project.name}`}
-                      onClick={() => onAddQuoteForProject(project.id)}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#033367] px-2 text-xs font-semibold text-white transition-colors hover:bg-[#0a172e] whitespace-nowrap sm:px-3"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>Penawaran</span>
-                    </button>
-                    {!isApprover && (
-                      <button
-                        type="button"
-                        aria-label={`Arsipkan proyek ${project.name}`}
-                        title="Arsipkan proyek"
-                        onClick={() =>
-                          onRequestConfirm({
-                            title: 'Arsipkan Proyek?',
-                            description: `Proyek "${project.name}" beserta penawarannya akan dipindahkan ke History. Data tidak dihapus.`,
-                            confirmLabel: 'Arsipkan Proyek',
-                            tone: 'accent',
-                            onConfirm: () => onArchiveProject(project.id),
-                          })
-                        }
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#d6dae2] bg-white px-2 text-xs font-semibold text-[#272422] transition-colors hover:bg-[#f7f8fa] whitespace-nowrap sm:px-3"
-                      >
-                        <Archive className="h-3.5 w-3.5" />
-                        <span className="sm:hidden">Arsip</span>
-                        <span className="hidden sm:inline">Arsipkan</span>
-                      </button>
+                    {project.archivedAt ? (
+                      !isApprover && (
+                        <button
+                          type="button"
+                          aria-label={`Kembalikan proyek ${project.name}`}
+                          onClick={() =>
+                            onRequestConfirm({
+                              title: 'Kembalikan Proyek ke Aktif?',
+                              description: `Proyek "${project.name}" akan dikembalikan ke daftar proyek aktif.`,
+                              confirmLabel: 'Kembalikan Proyek',
+                              tone: 'accent',
+                              onConfirm: () => onUnarchiveProject(project.id),
+                            })
+                          }
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#d6dae2] bg-white px-2 text-xs font-semibold text-[#272422] transition-colors hover:bg-[#f7f8fa] whitespace-nowrap sm:px-3"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          <span>Kembalikan</span>
+                        </button>
+                      )
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          aria-label={`Edit proyek ${project.name}`}
+                          title="Edit proyek"
+                          onClick={() => onEditProject(project)}
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#d6dae2] bg-white px-2 text-xs font-semibold text-[#272422] transition-colors hover:bg-[#f7f8fa] whitespace-nowrap sm:px-3"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">Edit Proyek</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Tambah penawaran untuk ${project.name}`}
+                          onClick={() => onAddQuoteForProject(project.id)}
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#033367] px-2 text-xs font-semibold text-white transition-colors hover:bg-[#0a172e] whitespace-nowrap sm:px-3"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>Penawaran</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Arsipkan proyek ${project.name}`}
+                          title="Arsipkan proyek"
+                          onClick={() =>
+                            onRequestConfirm({
+                              title: 'Arsipkan Proyek?',
+                              description: `Proyek "${project.name}" beserta penawarannya akan dipindahkan ke History. Data tidak dihapus.`,
+                              confirmLabel: 'Arsipkan Proyek',
+                              tone: 'accent',
+                              onConfirm: () => onArchiveProject(project.id),
+                            })
+                          }
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#d6dae2] bg-white px-2 text-xs font-semibold text-[#272422] transition-colors hover:bg-[#f7f8fa] whitespace-nowrap sm:px-3"
+                        >
+                          <Archive className="h-3.5 w-3.5" />
+                          <span className="sm:hidden">Arsip</span>
+                          <span className="hidden sm:inline">Arsipkan</span>
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
 
                 {isExpanded && (
                   <div className="space-y-4 p-3 sm:p-4">
-                    {packages.length === 0 ? (
+                    {!project.archivedAt &&
+                      !historyQuotes &&
+                      packages.length > 0 &&
+                      historyLoadError && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3">
+                          <p role="alert" className="text-sm text-red-700">{historyLoadError}</p>
+                          <button
+                            type="button"
+                            onClick={onLoadHistoryData}
+                            className="min-h-[36px] rounded-lg bg-[#033367] px-3 text-xs font-semibold text-white"
+                          >
+                            Coba Lagi
+                          </button>
+                        </div>
+                      )}
+                    {project.archivedAt && !historyQuotes ? (
                       <div className="rounded-lg border border-dashed border-[#d6dae2] px-5 py-8 text-center">
-                        <p className="text-sm text-[#272422]/65">
-                          Belum ada penawaran masuk pada proyek ini.
-                        </p>
+                        {historyLoadError ? (
+                          <>
+                            <p role="alert" className="text-sm text-red-700">{historyLoadError}</p>
+                            <button
+                              type="button"
+                              onClick={onLoadHistoryData}
+                              className="mt-3 min-h-[38px] rounded-lg bg-[#033367] px-3 text-xs font-semibold text-white"
+                            >
+                              Coba Lagi
+                            </button>
+                          </>
+                        ) : (
+                          <p role="status" className="text-sm text-[#272422]/65">
+                            {historyLoading ? 'Memuat detail arsip...' : 'Menyiapkan detail arsip...'}
+                          </p>
+                        )}
+                      </div>
+                    ) : packages.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-[#d6dae2] px-5 py-8 text-center">
+                        {!historyQuotes ? (
+                          historyLoadError ? (
+                            <>
+                              <p role="alert" className="text-sm text-red-700">{historyLoadError}</p>
+                              <button
+                                type="button"
+                                onClick={onLoadHistoryData}
+                                className="mt-3 min-h-[38px] rounded-lg bg-[#033367] px-3 text-xs font-semibold text-white"
+                              >
+                                Coba Lagi
+                              </button>
+                            </>
+                          ) : (
+                            <p role="status" className="text-sm text-[#272422]/65">
+                              Memuat riwayat penawaran...
+                            </p>
+                          )
+                        ) : (
+                          <p className="text-sm text-[#272422]/65">
+                            Belum ada penawaran masuk pada proyek ini.
+                          </p>
+                        )}
                       </div>
                     ) : (
                       packages.map((pkg) => (
@@ -458,32 +625,39 @@ export function ProjectQuotesView({
                                 · Terpilih: {vendorMap.get(pkg.approvedQuote.vendorId)?.name ?? 'Vendor'}
                               </span>
                             )}
+                            {pkg.archivedAt && (
+                              <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                                Paket diarsip · hanya lihat · {formatShortDateId(pkg.archivedAt)}
+                              </span>
+                            )}
                           </div>
 
-                          {isApprover && pkg.approvedQuote && (
+                          {!project.archivedAt && !pkg.archivedAt && pkg.approvedQuote && (
                             <div className="flex flex-wrap items-center gap-2">
+                              {isApprover && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onRequestConfirm({
+                                      title: 'Batalkan Persetujuan?',
+                                      description: `Status ACC pada kategori "${pkg.categoryName}" di proyek "${project.name}" akan dibatalkan sehingga seluruh penawaran dapat ditinjau ulang.`,
+                                      confirmLabel: 'Batalkan ACC',
+                                      tone: 'accent',
+                                      onConfirm: () => onCancelApproval(project.id, pkg.categoryId),
+                                    })
+                                  }
+                                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#d6dae2] bg-white px-2.5 text-xs font-semibold text-[#272422] hover:bg-[#f7f8fa] whitespace-nowrap"
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" />
+                                  <span>Batalkan ACC</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() =>
                                   onRequestConfirm({
-                                    title: 'Batalkan Persetujuan?',
-                                    description: `Status ACC pada kategori "${pkg.categoryName}" di proyek "${project.name}" akan dibatalkan sehingga seluruh penawaran dapat ditinjau ulang.`,
-                                    confirmLabel: 'Batalkan ACC',
-                                    tone: 'accent',
-                                    onConfirm: () => onCancelApproval(project.id, pkg.categoryId),
-                                  })
-                                }
-                                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#d6dae2] bg-white px-2.5 text-xs font-semibold text-[#272422] hover:bg-[#f7f8fa] whitespace-nowrap"
-                              >
-                                <RotateCcw className="h-3.5 w-3.5" />
-                                <span>Batalkan ACC</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onRequestConfirm({
-                                    title: 'Arsipkan Paket Pekerjaan?',
-                                    description: `Paket "${pkg.categoryName}" untuk proyek "${project.name}" akan dipindahkan ke tab History (Arsip).`,
+                                    title: 'Arsipkan Paket ke History?',
+                                    description: `Paket "${pkg.categoryName}" untuk proyek "${project.name}" akan dipindahkan ke History.`,
                                     confirmLabel: 'Arsipkan Sekarang',
                                     tone: 'primary',
                                     onConfirm: () => onArchivePackage(project.id, pkg.categoryId),
@@ -507,7 +681,8 @@ export function ProjectQuotesView({
                               pkg.lowestAmount !== null &&
                               quote.amount !== null &&
                               quote.amount === pkg.lowestAmount &&
-                              quote.status !== 'rejected';
+                              quote.status !== 'rejected' &&
+                              !quote.vendorArchivedAt;
                             const isRejected = quote.status === 'rejected';
                             const isApproved = quote.status === 'approved';
 
@@ -529,6 +704,17 @@ export function ProjectQuotesView({
                                     </span>
 
                                     <QuoteStatusLabel status={quote.status} />
+
+                                    {quote.archivedAt && (
+                                      <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                                        Diarsip
+                                      </span>
+                                    )}
+                                    {quote.vendorArchivedAt && (
+                                      <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                                        Vendor diarsip · hanya lihat · {formatShortDateId(quote.vendorArchivedAt)}
+                                      </span>
+                                    )}
 
                                     {isLowest && (
                                       <span className="rounded-md border border-[#033367]/30 bg-[#033367]/5 px-2 py-0.5 text-[11px] font-semibold text-[#033367] whitespace-nowrap">
@@ -593,53 +779,95 @@ export function ProjectQuotesView({
                                     )}
                                   </div>
 
-                                  <div className="flex items-center gap-1.5">
-                                    {isApprover && !isApproved && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          onRequestConfirm({
-                                            title: `ACC Penawaran ${vendor?.name ?? 'Vendor'}?`,
-                                            description: `Vendor ini akan ditetapkan sebagai pemenang kategori "${pkg.categoryName}" pada proyek "${project.name}". Penawar lain pada paket ini otomatis ditandai Gugur.`,
-                                            confirmLabel: 'Setujui (ACC)',
-                                            tone: 'primary',
-                                            onConfirm: () => onApproveQuote(quote.id),
-                                          })
-                                        }
-                                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#145c39]/20 bg-[#d9f0e3] px-3 text-xs font-bold text-[#145c39] transition-colors hover:bg-[#c5e8d4] whitespace-nowrap"
-                                      >
-                                        <Check className="h-3.5 w-3.5" />
-                                        <span>ACC</span>
-                                      </button>
-                                    )}
-
-                                    <button
-                                      type="button"
-                                      onClick={() => onEditQuote(quote)}
-                                      title="Edit penawaran"
-                                      aria-label="Edit penawaran"
-                                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#e6e8ec] text-[#272422]/70 transition-colors hover:bg-[#f7f8fa] hover:text-[#0a172e]"
-                                    >
-                                      <Pencil className="h-3.5 w-3.5" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        onRequestConfirm({
-                                          title: 'Hapus Penawaran?',
-                                          description: `Penawaran dari "${vendor?.name ?? 'vendor ini'}" pada proyek "${project.name}" akan dihapus permanen.`,
-                                          confirmLabel: 'Hapus Penawaran',
-                                          tone: 'danger',
-                                          onConfirm: () => onDeleteQuote(quote.id),
-                                        })
-                                      }
-                                      title="Hapus penawaran"
-                                      aria-label="Hapus penawaran"
-                                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#e6e8ec] text-[#272422]/70 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700"
-                                    >
-                                      <Trash2 className="h-3.5 w-3.5" />
-                                    </button>
-                                  </div>
+                                  {!project.archivedAt && !pkg.archivedAt && !quote.archivedAt && (
+                                    <div className="flex items-center gap-1.5">
+                                      {quote.vendorArchivedAt ? (
+                                        <button
+                                          type="button"
+                                          aria-label={`Kembalikan vendor ${vendor?.name ?? ''}`}
+                                          title="Kembalikan vendor ke penawaran aktif"
+                                          onClick={() =>
+                                            onRequestConfirm({
+                                              title: 'Kembalikan Vendor?',
+                                              description: `Penawaran dari "${vendor?.name ?? 'vendor ini'}" akan dikembalikan ke daftar penawaran aktif proyek.`,
+                                              confirmLabel: 'Kembalikan Vendor',
+                                              tone: 'accent',
+                                              onConfirm: () => onUnarchiveVendorQuote(quote.id),
+                                            })
+                                          }
+                                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#d6dae2] bg-white px-2.5 text-xs font-semibold text-[#272422] hover:bg-[#f7f8fa] whitespace-nowrap"
+                                        >
+                                          <RotateCcw className="h-3.5 w-3.5" />
+                                          <span>Kembalikan</span>
+                                        </button>
+                                      ) : (
+                                        <>
+                                          {isApprover && !isApproved && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                onRequestConfirm({
+                                                  title: `ACC Penawaran ${vendor?.name ?? 'Vendor'}?`,
+                                                  description: `Vendor ini akan ditetapkan sebagai pemenang kategori "${pkg.categoryName}" pada proyek "${project.name}". Penawar lain pada paket ini otomatis ditandai Gugur.`,
+                                                  confirmLabel: 'Setujui (ACC)',
+                                                  tone: 'primary',
+                                                  onConfirm: () => onApproveQuote(quote.id),
+                                                })
+                                              }
+                                              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#145c39]/20 bg-[#d9f0e3] px-3 text-xs font-bold text-[#145c39] transition-colors hover:bg-[#c5e8d4] whitespace-nowrap"
+                                            >
+                                              <Check className="h-3.5 w-3.5" />
+                                              <span>ACC</span>
+                                            </button>
+                                          )}
+                                          <button
+                                            type="button"
+                                            onClick={() => onEditQuote(quote)}
+                                            title="Edit penawaran"
+                                            aria-label="Edit penawaran"
+                                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#e6e8ec] text-[#272422]/70 transition-colors hover:bg-[#f7f8fa] hover:text-[#0a172e]"
+                                          >
+                                            <Pencil className="h-3.5 w-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              onRequestConfirm({
+                                                title: 'Hapus Penawaran?',
+                                                description: `Penawaran dari "${vendor?.name ?? 'vendor ini'}" pada proyek "${project.name}" akan dihapus permanen.`,
+                                                confirmLabel: 'Hapus Penawaran',
+                                                tone: 'danger',
+                                                onConfirm: () => onDeleteQuote(quote.id),
+                                              })
+                                            }
+                                            title="Hapus penawaran"
+                                            aria-label="Hapus penawaran"
+                                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#e6e8ec] text-[#272422]/70 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                                          >
+                                            <Trash2 className="h-3.5 w-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            aria-label={`Arsipkan vendor ${vendor?.name ?? ''}`}
+                                            title="Arsip vendor dari proyek"
+                                            onClick={() =>
+                                              onRequestConfirm({
+                                                title: 'Arsipkan Vendor dari Proyek?',
+                                                description: `Penawaran dari "${vendor?.name ?? 'vendor ini'}" tetap terlihat di proyek sebagai hanya lihat, tidak masuk History, dan dapat dikembalikan.`,
+                                                confirmLabel: 'Arsipkan Vendor',
+                                                tone: 'accent',
+                                                onConfirm: () => onArchiveVendorQuote(quote.id),
+                                              })
+                                            }
+                                            className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg border border-[#e6e8ec] px-2.5 text-xs font-semibold text-[#272422]/70 transition-colors hover:bg-[#f7f8fa] hover:text-[#0a172e]"
+                                          >
+                                            <Archive className="h-3.5 w-3.5" />
+                                            <span>Arsip</span>
+                                          </button>
+                                        </>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                             );

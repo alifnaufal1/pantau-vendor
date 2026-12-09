@@ -6,6 +6,7 @@ const FIREBASE_JWKS = createRemoteJWKSet(
 
 const ALLOWED_ACTIONS = new Set([
   'verifyAndBootstrap',
+  'getHistoryData',
   'addCategory',
   'deleteCategory',
   'addProject',
@@ -20,6 +21,8 @@ const ALLOWED_ACTIONS = new Set([
   'cancelApproval',
   'archivePackage',
   'unarchivePackage',
+  'archiveVendorQuote',
+  'unarchiveVendorQuote',
   'archiveProject',
   'unarchiveProject',
 ]);
@@ -120,7 +123,12 @@ export async function POST(request: Request): Promise<Response> {
       );
     }
 
-    const actorName = typeof payload.name === 'string' ? payload.name.trim() : email.split('@')[0];
+    const requestPayload =
+      typeof body.payload === 'object' && body.payload !== null
+        ? (body.payload as Record<string, unknown>)
+        : {};
+    const actorName =
+      typeof requestPayload.name === 'string' ? requestPayload.name.trim() : email.split('@')[0];
 
     const upstreamRes = await fetch(targetUrl.toString(), {
       method: 'POST',
@@ -129,7 +137,7 @@ export async function POST(request: Request): Promise<Response> {
       signal: AbortSignal.timeout(20000),
       body: JSON.stringify({
         action,
-        payload: body?.payload ?? {},
+        payload: requestPayload,
         actorEmail: email,
         actorName,
       }),

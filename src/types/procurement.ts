@@ -48,6 +48,8 @@ export interface Quote {
   approvedBy: string | null;
   archivedAt: string | null;
   archivedBy: string | null;
+  vendorArchivedAt: string | null;
+  vendorArchivedBy: string | null;
   createdAt: string;
   createdBy: string;
 }
@@ -57,6 +59,20 @@ export interface BootstrapData {
   categories: Category[];
   projects: Project[];
   vendors: Vendor[];
+  quotes: Quote[];
+  archivedProjectCount?: number;
+  archivedPackageProjectIds?: string[];
+  vendorHistorySummaries?: VendorHistorySummary[];
+}
+
+export interface VendorHistorySummary {
+  vendorId: string;
+  approvedProjectIds: string[];
+  archivedUnchosenCount: number;
+}
+
+export interface HistoryData {
+  projects: Project[];
   quotes: Quote[];
 }
 

@@ -1,5 +1,13 @@
 import { getFreshIdToken } from './firebase';
-import type { BootstrapData, Category, Project, Quote, QuoteStatus, Vendor } from '../types/procurement';
+import type {
+  BootstrapData,
+  Category,
+  HistoryData,
+  Project,
+  Quote,
+  QuoteStatus,
+  Vendor,
+} from '../types/procurement';
 
 
 export class ApiError extends Error {
@@ -51,7 +59,7 @@ async function callGas<T>(action: string, payload: Record<string, unknown> = {})
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ action, payload }),
+    body: JSON.stringify({ action, payload: { ...payload, _clientVersion: 2 } }),
   });
 
   const json = (await res.json().catch(() => ({}))) as GasEnvelope<T>;
@@ -68,17 +76,20 @@ async function callGas<T>(action: string, payload: Record<string, unknown> = {})
 }
 
 export const procurementApi = {
-  verifyAndBootstrap: () => callGas<BootstrapData>('verifyAndBootstrap'),
+  verifyAndBootstrap: (forceRefresh = false) =>
+    callGas<BootstrapData>('verifyAndBootstrap', forceRefresh ? { forceRefresh: true } : {}),
+
+  getHistoryData: () => callGas<HistoryData>('getHistoryData'),
 
   addCategory: (name: string) =>
-    callGas<{ category: Category; bootstrap: BootstrapData }>('addCategory', { name }),
+    callGas<{ category: Category }>('addCategory', { name }),
 
   deleteCategory: (id: string) =>
-    callGas<{ bootstrap: BootstrapData }>('deleteCategory', { id }),
+    callGas<{ id: string }>('deleteCategory', { id }),
 
   addProject: async (input: { name: string; comparisonSheetUrl: string; attachment?: File }) => {
     const { attachment, ...payload } = input;
-    return callGas<{ project: Project; bootstrap: BootstrapData }>('addProject', {
+    return callGas<{ project: Project }>('addProject', {
       ...payload,
       ...(attachment ? { attachment: await encodeFileAttachment(attachment) } : {}),
     });
@@ -91,7 +102,7 @@ export const procurementApi = {
     attachment?: File;
   }) => {
     const { attachment, ...payload } = input;
-    return callGas<{ bootstrap: BootstrapData }>('updateProject', {
+    return callGas<{ project: Pick<Project, 'id' | 'comparisonSheetUrl'> }>('updateProject', {
       ...payload,
       ...(attachment ? { attachment: await encodeFileAttachment(attachment) } : {}),
     });
@@ -104,7 +115,7 @@ export const procurementApi = {
     pic: string;
     description: string;
     chatContact: string;
-  }) => callGas<{ vendor: Vendor; bootstrap: BootstrapData }>('addVendor', input),
+  }) => callGas<{ vendor: Vendor }>('addVendor', input),
 
   updateVendor: (input: {
     id: string;
@@ -114,10 +125,10 @@ export const procurementApi = {
     pic: string;
     description: string;
     chatContact: string;
-  }) => callGas<{ bootstrap: BootstrapData }>('updateVendor', input),
+  }) => callGas<{ id: string }>('updateVendor', input),
 
   deleteVendor: (id: string) =>
-    callGas<{ bootstrap: BootstrapData }>('deleteVendor', { id }),
+    callGas<{ id: string }>('deleteVendor', { id }),
 
   addQuote: async (input: {
     vendorId: string;
@@ -130,7 +141,7 @@ export const procurementApi = {
     attachment?: File;
   }) => {
     const { attachment, ...payload } = input;
-    return callGas<{ quote: Quote; bootstrap: BootstrapData }>('addQuote', {
+    return callGas<{ quote: Quote }>('addQuote', {
       ...payload,
       ...(attachment ? { attachment: await encodeFileAttachment(attachment) } : {}),
     });
@@ -145,30 +156,57 @@ export const procurementApi = {
     attachment?: File;
   }) => {
     const { attachment, ...payload } = input;
-    return callGas<{ bootstrap: BootstrapData }>('updateQuote', {
+    return callGas<{
+      quote: Pick<Quote, 'id' | 'amount' | 'status' | 'notes' | 'originalQuoteUrl'>;
+    }>('updateQuote', {
       ...payload,
       ...(attachment ? { attachment: await encodeFileAttachment(attachment) } : {}),
     });
   },
 
   deleteQuote: (id: string) =>
-    callGas<{ bootstrap: BootstrapData }>('deleteQuote', { id }),
+    callGas<{ id: string }>('deleteQuote', { id }),
 
   approveQuote: (quoteId: string) =>
-    callGas<{ bootstrap: BootstrapData }>('approveQuote', { quoteId }),
+    callGas<{
+      quoteId: string;
+      projectId: string;
+      categoryId: string;
+      approvedAt: string;
+      approvedBy: string;
+    }>('approveQuote', { quoteId }),
 
   cancelApproval: (projectId: string, categoryId: string) =>
-    callGas<{ bootstrap: BootstrapData }>('cancelApproval', { projectId, categoryId }),
+    callGas<{ projectId: string; categoryId: string }>('cancelApproval', { projectId, categoryId }),
 
   archivePackage: (projectId: string, categoryId: string) =>
-    callGas<{ bootstrap: BootstrapData }>('archivePackage', { projectId, categoryId }),
+    callGas<{
+      projectId: string;
+      categoryId: string;
+      archivedAt: string;
+      archivedBy: string;
+    }>('archivePackage', { projectId, categoryId }),
+
+  archiveVendorQuote: (quoteId: string) =>
+    callGas<{ quote: Quote }>('archiveVendorQuote', { quoteId }),
+
+  unarchiveVendorQuote: (quoteId: string) =>
+    callGas<{ quote: Quote }>('unarchiveVendorQuote', { quoteId }),
 
   unarchivePackage: (projectId: string, categoryId: string) =>
-    callGas<{ bootstrap: BootstrapData }>('unarchivePackage', { projectId, categoryId }),
+    callGas<{ projectId: string; categoryId: string }>('unarchivePackage', { projectId, categoryId }),
 
   archiveProject: (projectId: string) =>
-    callGas<{ bootstrap: BootstrapData }>('archiveProject', { projectId }),
+    callGas<{
+      projectId: string;
+      archivedAt: string | null;
+      archivedBy: string | null;
+    }>('archiveProject', { projectId }),
 
   unarchiveProject: (projectId: string) =>
-    callGas<{ bootstrap: BootstrapData }>('unarchiveProject', { projectId }),
+    callGas<{
+      projectId: string;
+      archivedAt: string | null;
+      archivedBy: string | null;
+    }>('unarchiveProject', { projectId }),
 };
